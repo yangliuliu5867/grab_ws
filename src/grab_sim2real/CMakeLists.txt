@@ -18,6 +18,7 @@ catkin_package()
 catkin_install_python(PROGRAMS
   scripts/grasp_planner_node.py
   scripts/ctbr_residual_node.py
+  scripts/mocap_target_bridge.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

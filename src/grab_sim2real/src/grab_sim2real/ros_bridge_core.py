@@ -215,3 +215,69 @@ class ResidualBridgeRuntime:
             self.predict.reset()
             self.previous_residual = np.zeros(4, dtype=float)
             return base_throttle, base_rates, False
+
+
+def _wrap_angle(angle: float) -> float:
+    return float(np.arctan2(np.sin(angle), np.cos(angle)))
+
+
+@dataclass(frozen=True)
+class MocapTargetConfig:
+    mocap_to_odom_xyz: tuple = (0.0, 0.0, 0.0)
+    mocap_to_odom_yaw_rad: float = 0.0
+    marker_to_box_offset_body_m: tuple = (0.0, 0.0, 0.0)
+    ema_alpha: float = 0.35
+    max_jump_m: float = 0.30
+    timeout_s: float = 0.25
+
+
+class MocapTargetTracker:
+    """Transforms and filters mocap target poses into the vehicle odom frame."""
+
+    def __init__(self, cfg: MocapTargetConfig | None = None):
+        self.cfg = MocapTargetConfig() if cfg is None else cfg
+        self.t_xyz = np.asarray(self.cfg.mocap_to_odom_xyz, dtype=float)
+        self.t_yaw = float(self.cfg.mocap_to_odom_yaw_rad)
+        self.filtered_pos = None
+        self.filtered_yaw = None
+        self.last_stamp_s = None
+
+    def align_from_vehicle_poses(self, vehicle_odom_pos, vehicle_odom_yaw: float,
+                                 vehicle_mocap_pos, vehicle_mocap_yaw: float):
+        """Calibrate static mocap->odom alignment from paired vehicle poses."""
+        dyaw = _wrap_angle(float(vehicle_odom_yaw) - float(vehicle_mocap_yaw))
+        c, s = np.cos(dyaw), np.sin(dyaw)
+        rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+        self.t_yaw = dyaw
+        self.t_xyz = np.asarray(vehicle_odom_pos, dtype=float) - rot @ np.asarray(vehicle_mocap_pos, dtype=float)
+        self.filtered_pos = None
+        self.filtered_yaw = None
+        return self.t_xyz.copy(), self.t_yaw
+
+    def update(self, mocap_pos, mocap_quat_xyzw, stamp_s: float):
+        pos_m = np.asarray(mocap_pos, dtype=float)
+        if not np.all(np.isfinite(pos_m)):
+            raise ValueError('Nonfinite mocap position')
+        rot_m = quaternion_to_rotation_matrix(*mocap_quat_xyzw)
+        box_m = pos_m + rot_m @ np.asarray(self.cfg.marker_to_box_offset_body_m, dtype=float)
+        yaw_m = float(np.arctan2(rot_m[1, 0], rot_m[0, 0]))
+
+        c, s = np.cos(self.t_yaw), np.sin(self.t_yaw)
+        rot_align = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+        pos_odom = rot_align @ box_m + self.t_xyz
+        yaw_odom = _wrap_angle(yaw_m + self.t_yaw)
+
+        if self.filtered_pos is None:
+            self.filtered_pos = pos_odom
+            self.filtered_yaw = yaw_odom
+        else:
+            if np.linalg.norm(pos_odom - self.filtered_pos) > self.cfg.max_jump_m:
+                return self.filtered_pos.copy(), self.filtered_yaw, False
+            a = float(np.clip(self.cfg.ema_alpha, 0.05, 1.0))
+            self.filtered_pos = (1.0 - a) * self.filtered_pos + a * pos_odom
+            self.filtered_yaw = _wrap_angle(self.filtered_yaw + a * _wrap_angle(yaw_odom - self.filtered_yaw))
+        self.last_stamp_s = float(stamp_s)
+        return self.filtered_pos.copy(), self.filtered_yaw, True
+
+    def is_fresh(self, now_s: float) -> bool:
+        return self.last_stamp_s is not None and (float(now_s) - self.last_stamp_s) <= self.cfg.timeout_s

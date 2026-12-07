@@ -21,14 +21,28 @@ grip_stiffness: 300.0
 preload_force_n: 12.0
 flight_radius_m: 3.5
 
-# Actuator / Winch interface (update delta_max_m & v_max_m_s once real motor stroke/speed is measured)
+# Actuator / Winch interface (DJI M2006 + C610; fill stroke & control strategy once finalized)
 actuator:
+  motor_type: "dji_m2006_c610"
+  gear_ratio: 36.0
   delta_max_m: null
   v_max_m_s: null
   command_mode: "velocity"
   preclosure_lead_s: 0.08
   entry_gap_margin_m: 0.020
   grip_compression_m: 0.008
+
+# Motion capture target localization bridge
+mocap:
+  mocap_target_topic: "/vrpn_client_node/target_box/pose"
+  mocap_vehicle_topic: "/vrpn_client_node/drone/pose"
+  auto_align_on_startup: true
+  mocap_to_odom_xyz: [0.0, 0.0, 0.0]
+  mocap_to_odom_yaw_deg: 0.0
+  marker_to_box_offset_body_m: [0.0, 0.0, 0.0]
+  ema_alpha: 0.35
+  max_jump_m: 0.30
+  timeout_s: 0.25
 
 # CTBR PPO residual safety bridge (keep enable_residual=false for initial pure-NMPC shakeout)
 enable_residual: false

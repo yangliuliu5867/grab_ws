@@ -2,6 +2,9 @@
 <launch>
   <arg name="enable_nmpc" default="true" />
   <arg name="enable_residual" default="false" />
+  <arg name="use_mocap_target" default="true" />
+  <arg name="mocap_target_topic" default="/vrpn_client_node/target_box/pose" />
+  <arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose" />
   <arg name="hover_altitude" default="1.20" />
   <arg name="lidar_odom_topic" default="/aft_mapped_to_init" />
   <arg name="lidar_to_body_pitch_deg" default="-25.3" />
@@ -16,7 +19,16 @@
     <arg name="lidar_to_body_pitch_deg" value="$(arg lidar_to_body_pitch_deg)" />
   </include>
 
-  <!-- 2) 5D MINCO grasp planner (publishes /position_command + /grab_sim2real/actuator_cmd) -->
+  <!-- 2) Motion capture target bridge (publishes /grab_sim2real/target_pose) -->
+  <node if="$(arg use_mocap_target)" pkg="grab_sim2real" type="mocap_target_bridge.py"
+        name="mocap_target_bridge" output="screen">
+    <rosparam file="$(arg config_file)" command="load" />
+    <param name="mocap_target_topic" value="$(arg mocap_target_topic)" />
+    <param name="mocap_vehicle_topic" value="$(arg mocap_vehicle_topic)" />
+    <param name="auto_align_on_startup" value="true" />
+  </node>
+
+  <!-- 3) 5D MINCO grasp planner (publishes /position_command + /grab_sim2real/actuator_cmd) -->
   <node pkg="grab_sim2real" type="grasp_planner_node.py" name="grasp_planner_node" output="screen">
     <rosparam file="$(arg config_file)" command="load" />
     <param name="position_command_topic" value="/position_command" />

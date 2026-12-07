@@ -8,6 +8,8 @@ import yaml
 from grab_sim2real.actuator_interface import ActuatorConfig
 from grab_sim2real.ctbr_residual import RATE_LIMIT
 from grab_sim2real.ros_bridge_core import (
+    MocapTargetConfig,
+    MocapTargetTracker,
     PlannerConfig,
     PlannerRuntime,
     ResidualBridgeConfig,
@@ -115,9 +117,37 @@ def test_ros1_configs_launch_and_node_syntax():
 
     tree = ET.parse(PKG_ROOT / 'launch' / 'sim2real_grasp.launch')
     nodes = [elem.attrib.get('type') for elem in tree.getroot().findall('node')]
+    assert 'mocap_target_bridge.py' in nodes
     assert 'grasp_planner_node.py' in nodes
     assert 'ctbr_residual_node.py' in nodes
     assert 'single_offboard_fsm' in nodes
 
     py_compile.compile(str(PKG_ROOT / 'scripts' / 'grasp_planner_node.py'), doraise=True)
     py_compile.compile(str(PKG_ROOT / 'scripts' / 'ctbr_residual_node.py'), doraise=True)
+    py_compile.compile(str(PKG_ROOT / 'scripts' / 'mocap_target_bridge.py'), doraise=True)
+
+
+def test_mocap_target_tracker_alignment_offset_and_jump_rejection():
+    tracker = MocapTargetTracker(MocapTargetConfig(
+        marker_to_box_offset_body_m=(0.0, 0.0, -0.04),
+        ema_alpha=1.0,
+        max_jump_m=0.25,
+        timeout_s=0.20,
+    ))
+    # Align +90 deg rotation and +1.0 m X translation between mocap and odom
+    tracker.align_from_vehicle_poses(
+        vehicle_odom_pos=[1.0, 0.0, 1.0],
+        vehicle_odom_yaw=np.pi / 2.0,
+        vehicle_mocap_pos=[0.0, 0.0, 1.0],
+        vehicle_mocap_yaw=0.0,
+    )
+    pos, yaw, ok = tracker.update([1.0, 0.0, 0.49], [0.0, 0.0, 0.0, 1.0], stamp_s=1.0)
+    assert ok
+    assert np.allclose(pos, [1.0, 1.0, 0.45], atol=1e-6)
+    assert np.isclose(yaw, np.pi / 2.0, atol=1e-6)
+    assert tracker.is_fresh(1.10) and not tracker.is_fresh(1.30)
+
+    # Outlier spike > max_jump_m should be rejected
+    pos2, yaw2, ok2 = tracker.update([3.0, 0.0, 0.49], [0.0, 0.0, 0.0, 1.0], stamp_s=1.15)
+    assert not ok2
+    assert np.allclose(pos2, pos) and np.isclose(yaw2, yaw)
