@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.0.2)
+project(grab_sim2real)
+
+find_package(catkin REQUIRED COMPONENTS
+  rospy
+  std_msgs
+  geometry_msgs
+  nav_msgs
+  sensor_msgs
+  mavros_msgs
+  quadrotor_msgs
+)
+
+catkin_python_setup()
+
+catkin_package()
+
+catkin_install_python(PROGRAMS
+  scripts/grasp_planner_node.py
+  scripts/ctbr_residual_node.py
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+)
+
+install(DIRECTORY config launch
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
+)

@@ -1,0 +1,40 @@
+# Real-vehicle Sim2Real configuration (1.875 kg empty mass, conservative real-flight defaults)
+vehicle_mass_kg: 1.875
+payload_mass_kg: 0.30
+
+# Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
+grasp_speed_m_s: 0.40
+approach_speed_limit_m_s: 1.20
+transfer_speed_limit_m_s: 0.80
+lift_through_speed_m_s: 0.25
+loaded_departure_forward_m: 0.35
+yaw_rate_limit_rad_s: 1.20
+
+# Target geometry & defaults
+table_height_m: 0.0
+box_half_size_m: [0.04, 0.04, 0.04]
+target_center_m: [1.5, 0.0, 0.45]
+target_yaw_rad: 0.0
+delivery_goal_m: [2.6, 0.0, 1.0]
+grip_friction: 1.1
+grip_stiffness: 300.0
+preload_force_n: 12.0
+flight_radius_m: 3.5
+
+# Actuator / Winch interface (update delta_max_m & v_max_m_s once real motor stroke/speed is measured)
+actuator:
+  delta_max_m: null
+  v_max_m_s: null
+  command_mode: "velocity"
+  preclosure_lead_s: 0.08
+  entry_gap_margin_m: 0.020
+  grip_compression_m: 0.008
+
+# CTBR PPO residual safety bridge (keep enable_residual=false for initial pure-NMPC shakeout)
+enable_residual: false
+control_dt_s: 0.02
+hover_thrust: 0.47
+gravity: 9.8015
+min_throttle: 0.05
+max_throttle: 0.90
+obs_timeout_s: 0.15

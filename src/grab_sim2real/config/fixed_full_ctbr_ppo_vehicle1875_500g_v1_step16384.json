@@ -1,0 +1,4637 @@
+{
+  "version": "nmpc_ctbr_fixed_full_episode_v2",
+  "observer_mode": "none",
+  "hover_throttle": 0.47,
+  "fixed_scene": {
+    "approach_s": 3.0,
+    "axial_offset": 0.0,
+    "center": [
+      0.0,
+      0.0,
+      0.5401
+    ],
+    "final_s": 2.0,
+    "grasp_speed": 1.0,
+    "mass": 0.15,
+    "relative_yaw": 0.0,
+    "size": [
+      0.045,
+      0.06,
+      0.055
+    ],
+    "start_local": [
+      -1.9,
+      0.0,
+      0.23226832360655517
+    ],
+    "support_height": 0.5,
+    "target_velocity": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "thrust_scale": 1.0,
+    "velocity_local": [
+      0.12,
+      0.0,
+      0.0
+    ],
+    "yaw": 0.0
+  },
+  "nmpc_config_sha256": "91c99c068be5f9b705d8f9703d603f2861a4f6ccdff024d8383fc932bb0ca82a",
+  "reference_sha256": "41c669d0ad4bef00ad862a82826ef0863204e8488fafbcabc31ef0e5b4ba51eb",
+  "control_dt_s": 0.02,
+  "plant_model": "full_tensegrity_historical_odom",
+  "fixed_candidate": {
+    "approach_s": 1.4,
+    "final_s": 0.6304724608520628,
+    "grasp_speed": 1.0,
+    "pregrasp_offset": [
+      -0.65,
+      0.0,
+      0.0
+    ],
+    "grasp_z_offset": -0.02462073639344483,
+    "axial_offset": -0.04249353992919236,
+    "contact_run_s": 0.35,
+    "contact_coast_s": 0.16,
+    "contact_brake_s": 0.28,
+    "close_lead_s": 0.52,
+    "reel_speed": 0.25,
+    "winch_force": 50.0,
+    "retreat_delay_s": 0.0,
+    "lift_m": 0.25,
+    "lift_forward_m": 0.26,
+    "forward_m": 0.48,
+    "lift_s": 1.05,
+    "retreat_s": 1.8,
+    "frozen_retreat": {
+      "time": 2.530472460852063,
+      "position": [
+        0.0985964600708024,
+        0.023289999999999984,
+        0.867779263606555
+      ],
+      "velocity": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "ctbr_after_load": false,
+    "maintain_reel_tension": true
+  },
+  "vehicle_mass_kg": 1.875,
+  "max_payload_mass_kg": 0.5,
+  "seed": 20261207,
+  "feedback_init": false,
+  "resumed_from": "Results/fixed_full_ctbr_ppo_300g_multi_v2.zip",
+  "episode": "start at t=0, approach, close, lift and hold",
+  "thermal_model": "linear applied-thrust efficiency drift over episode",
+  "initial_thrust_scale": [
+    0.95,
+    1.05
+  ],
+  "thrust_drift": [
+    -0.03,
+    0.03
+  ],
+  "mass_kg": [
+    0.1,
+    0.5
+  ],
+  "rate_init_log_std": null,
+  "rate_reward": true,
+  "reward_version": "rate_xy_hold_v1",
+  "heavy_mass_probability": 0.0,
+  "heavy_mass_kg": [
+    0.25,
+    0.3
+  ],
+  "axial_offset_jitter_m": [
+    -0.0,
+    0.0
+  ],
+  "axial_offset_nominal_m": -0.04249353992919236,
+  "learning_rate_override": 1e-05,
+  "freeze_thrust_actor": false,
+  "normalize_training_reward": true,
+  "reset_training_optimizer": true,
+  "resume_rng_reseeded": true,
+  "reset_value_head": false,
+  "hold_retention_penalty": 40.0,
+  "checkpoint_interval": 16384,
+  "saturation_penalty": 0.0,
+  "ppo_clip_range": 0.2,
+  "target_kl": null,
+  "observation_size": 48,
+  "action_size": 4,
+  "rate_limit_rad_s": 0.35,
+  "resumed_zip_sha256": "b1f37d31f09bcbe7a5ee1ddc63a8f3452fc818cd02b15bb8afbc13e1a571a01d",
+  "training_source_sha256": "5b1f88838152d037bf5b09edc47e2b18e29a226c02f5ddfaf38d9ef9b3092bd3",
+  "reward_parameters": {
+    "hold_xyz_scales_m": [
+      0.02,
+      0.02,
+      0.025
+    ],
+    "hold_error_multiplier": 3.0,
+    "hold_x_linear_weight": 4.0,
+    "hold_x_linear_cap": 20.0,
+    "action_square_weights": [
+      0.02,
+      0.005,
+      0.005,
+      0.005
+    ]
+  },
+  "git_head": "9c4a7282d8d061422698f2cbe4efb97724ab257c",
+  "multi_condition_pool": [
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.01595170818217989,
+        "size": [
+          0.043863147666199656,
+          0.06,
+          0.055
+        ],
+        "mass": 0.31939286554914814,
+        "start_local": [
+          -1.9,
+          -0.017615746150487943,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.4751405757081158,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.4751405757081158,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.006414461397845149,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.01793537890171907,
+            0.023289999999999964,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.4751405757081158,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.09207041569799249,
+        "size": [
+          0.041132660748213465,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3527974823152479,
+        "start_local": [
+          -1.9,
+          0.05193948215738106,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.6257450521031016,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.6257450521031016,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.010882576315705998,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.024009577331504106,
+            0.023289999999999977,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.6257450521031016,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.18723831671047528,
+        "size": [
+          0.051371775903871014,
+          0.06,
+          0.055
+        ],
+        "mass": 0.36526253870339975,
+        "start_local": [
+          -1.9,
+          0.04007894641596742,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9614637343388449,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9614637343388449,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.013185212922352328,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.045207248481364384,
+            0.023290000000000144,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.9614637343388449,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1393885486135819,
+        "size": [
+          0.050245737430558365,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2509619757548737,
+        "start_local": [
+          -1.9,
+          -0.04194232649434459,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.3013867139163627,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.3013867139163627,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.011314048333499287,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.0008730216406377632,
+            0.023289999999999894,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.3013867139163627,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.08447194506757295,
+        "size": [
+          0.05113532727032342,
+          0.06,
+          0.055
+        ],
+        "mass": 0.46330327917154646,
+        "start_local": [
+          -1.9,
+          0.039236183746987605,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5691300061172446,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5691300061172446,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02326075274860386,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.03204212367245263,
+        "size": [
+          0.049366464869670314,
+          0.06,
+          0.055
+        ],
+        "mass": 0.23223812211852896,
+        "start_local": [
+          -1.9,
+          0.05646958219671676,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8246851164617736,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8246851164617736,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.015468563573376268,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.04858324651107007,
+        "size": [
+          0.054019448425481946,
+          0.06,
+          0.055
+        ],
+        "mass": 0.4863380403854519,
+        "start_local": [
+          -1.9,
+          -0.053553959627101216,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.49609225243050054,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.49609225243050054,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.02889594862968386,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.06122326271787604,
+        "size": [
+          0.05943343965735921,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2654524837548452,
+        "start_local": [
+          -1.9,
+          0.025664095190734176,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.7682724566762051,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.7682724566762051,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.016264880600516188,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.09373322801522663,
+        "size": [
+          0.0393118176690657,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3189157721036678,
+        "start_local": [
+          -1.9,
+          -0.014257569252417904,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8421873828757742,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8421873828757742,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.02172780431972761,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.06158664204209746,
+        "size": [
+          0.03870395978345255,
+          0.06,
+          0.055
+        ],
+        "mass": 0.44100028457888674,
+        "start_local": [
+          -1.9,
+          0.03888123746615546,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.326617033590912,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.326617033590912,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.008924662095114132,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.18840845019223731,
+        "size": [
+          0.05505395767216653,
+          0.06,
+          0.055
+        ],
+        "mass": 0.15007816406536076,
+        "start_local": [
+          -1.9,
+          0.01184888066608776,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.7200984018868212,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.7200984018868212,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.0008394996215065689,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.15692745940136474,
+        "size": [
+          0.04429957920014488,
+          0.06,
+          0.055
+        ],
+        "mass": 0.31360023803000925,
+        "start_local": [
+          -1.9,
+          0.035160340168292545,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 1.0476587780615814,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 1.0476587780615814,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.0006981371626624926,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.06372797730164496,
+            0.023290000000000144,
+            0.8677792636065559
+          ],
+          "velocity": [
+            1.0476587780615814,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.16010069330700258,
+        "size": [
+          0.03859377834629724,
+          0.06,
+          0.055
+        ],
+        "mass": 0.32419271130433824,
+        "start_local": [
+          -1.9,
+          0.024329663872576762,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.46645150757986154,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.46645150757986154,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.022134081210915417,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.045875686741504544,
+            0.023290000000000033,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.46645150757986154,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.124218087118956,
+        "size": [
+          0.043902772305169584,
+          0.06,
+          0.055
+        ],
+        "mass": 0.27653246381514945,
+        "start_local": [
+          -1.9,
+          2.1914901494113348e-05,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.7465028378648756,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.7465028378648756,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.007251830565849798,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.03609336808468682,
+            0.023290000000000012,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.7465028378648756,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.06516552121081501,
+        "size": [
+          0.05089205922819533,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3688940335766061,
+        "start_local": [
+          -1.9,
+          -0.05299090611186911,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8964502677376462,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8964502677376462,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.0030422255855917443,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.056883744327223096,
+            0.02328999999999981,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.8964502677376462,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.015341785920661294,
+        "size": [
+          0.04718537835040047,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2690703002868314,
+        "start_local": [
+          -1.9,
+          0.05822510487457394,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.33706191020735077,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.33706191020735077,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.009310568341440218,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.0041763109814901,
+        "size": [
+          0.0555627145044501,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2818121011821007,
+        "start_local": [
+          -1.9,
+          0.0030358764661089083,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.7401577493309182,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.7401577493309182,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.005142651482643791,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.20450790668043503,
+        "size": [
+          0.057362846070738424,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2326969701984844,
+        "start_local": [
+          -1.9,
+          -0.058430004167179236,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9963125057510689,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9963125057510689,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.004700502558632254,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.08908758642502797,
+        "size": [
+          0.05027281035275605,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3612600397262953,
+        "start_local": [
+          -1.9,
+          0.04043110540968066,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.36666790797583987,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.36666790797583987,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.013237080625417764,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.15166130395514915,
+        "size": [
+          0.041348525312790804,
+          0.06,
+          0.055
+        ],
+        "mass": 0.24516105292201795,
+        "start_local": [
+          -1.9,
+          -0.029177402708798098,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5482230344258792,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5482230344258792,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.020766943040347062,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.17826354657324975,
+        "size": [
+          0.04846840715003442,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3861878694776847,
+        "start_local": [
+          -1.9,
+          -0.05338417066387776,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9584384543587731,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9584384543587731,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.01353835665400802,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.08229531078999766,
+        "size": [
+          0.03983271175630727,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2835544278985811,
+        "start_local": [
+          -1.9,
+          0.05681664102652609,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.3146498761740886,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.3146498761740886,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.0046470818361556004,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1337544372591704,
+        "size": [
+          0.050279409536878546,
+          0.06,
+          0.055
+        ],
+        "mass": 0.30230537370964894,
+        "start_local": [
+          -1.9,
+          0.028092862525395362,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.7348382724822518,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.7348382724822518,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.017077777797882693,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.05960645687163609,
+            0.023290000000000033,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.7348382724822518,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.06859297089228036,
+        "size": [
+          0.04426868604695018,
+          0.06,
+          0.055
+        ],
+        "mass": 0.4690728695081889,
+        "start_local": [
+          -1.9,
+          0.025446131213920947,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8026919872021139,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8026919872021139,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.006609876214219178,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.04066856288992577,
+            0.02329000000000006,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.8026919872021139,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1901953831521674,
+        "size": [
+          0.050186443060117596,
+          0.06,
+          0.055
+        ],
+        "mass": 0.375132082944175,
+        "start_local": [
+          -1.9,
+          0.008825254580521802,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.39243063992944976,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.39243063992944976,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02329448257623158,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            -0.0047343377811784465,
+            0.023290000000000026,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.39243063992944976,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.13999345574700064,
+        "size": [
+          0.05029712044883827,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2306720557812225,
+        "start_local": [
+          -1.9,
+          -0.017433160851595512,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.6398233551784517,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.6398233551784517,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.0029278777654650895,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.03294975709702236,
+            0.023289999999999977,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.6398233551784517,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.07093638937419594,
+        "size": [
+          0.03979168032765435,
+          0.06,
+          0.055
+        ],
+        "mass": 0.40302923944855007,
+        "start_local": [
+          -1.9,
+          -0.05320526183377987,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8278254583915935,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8278254583915935,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.0011337938748997613,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.0072836191545181395,
+        "size": [
+          0.05223683424288629,
+          0.06,
+          0.055
+        ],
+        "mass": 0.4462422147003037,
+        "start_local": [
+          -1.9,
+          -0.025639330364947262,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.4072346899743827,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.4072346899743827,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.024786314788915822,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.016014363855730185,
+        "size": [
+          0.0541637906125946,
+          0.06,
+          0.055
+        ],
+        "mass": 0.10282256072863119,
+        "start_local": [
+          -1.9,
+          0.0161134503597279,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5934481513980844,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5934481513980844,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02983596690060851,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.17482741803982407,
+        "size": [
+          0.055395747965525044,
+          0.06,
+          0.055
+        ],
+        "mass": 0.4173391527545959,
+        "start_local": [
+          -1.9,
+          0.02915044191929328,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9783383684719532,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9783383684719532,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.018717502819557974,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.18140893305752034,
+        "size": [
+          0.05289898336036411,
+          0.06,
+          0.055
+        ],
+        "mass": 0.10418199083834989,
+        "start_local": [
+          -1.9,
+          0.017540692048524584,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.33127827215610456,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.33127827215610456,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.012631539772735415,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.06296163123699791,
+        "size": [
+          0.04224311309192864,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3532245676638731,
+        "start_local": [
+          -1.9,
+          0.016097254677655576,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5268692124013459,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5268692124013459,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.0053244590425660585,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.16590291826259018,
+        "size": [
+          0.04188852194049846,
+          0.06,
+          0.055
+        ],
+        "mass": 0.2745365098169295,
+        "start_local": [
+          -1.9,
+          -0.048212555557409775,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8679960481609079,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8679960481609079,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.0061385728545178125,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.023051315260667588,
+        "size": [
+          0.05752518354500903,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3216752888304524,
+        "start_local": [
+          -1.9,
+          0.05115656125698008,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.35996423490150725,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.35996423490150725,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.010984788339645411,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.027272284782750258,
+            0.02329000000000009,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.35996423490150725,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.15933758647327909,
+        "size": [
+          0.047004105525744154,
+          0.06,
+          0.055
+        ],
+        "mass": 0.28594686505174566,
+        "start_local": [
+          -1.9,
+          -0.02411890198546201,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.7243360293461245,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.7243360293461245,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.024014145403687962,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.017779376650536728,
+            0.02328999999999995,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.7243360293461245,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.09096838069217247,
+        "size": [
+          0.054603694082461116,
+          0.06,
+          0.055
+        ],
+        "mass": 0.32806706122520507,
+        "start_local": [
+          -1.9,
+          0.05005562272412707,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8320908790367266,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8320908790367266,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.02820234858120345,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.07753871011376828,
+            0.023289999999999977,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.8320908790367266,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.14426463379906343,
+        "size": [
+          0.04659698422245205,
+          0.06,
+          0.055
+        ],
+        "mass": 0.21389062735533507,
+        "start_local": [
+          -1.9,
+          -0.030253290277399827,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.470839208243682,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.470839208243682,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.016038000961172104,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.04008674553822264,
+            0.02328999999999995,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.470839208243682,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1739399878263071,
+        "size": [
+          0.05853326658769274,
+          0.06,
+          0.055
+        ],
+        "mass": 0.37108834919500033,
+        "start_local": [
+          -1.9,
+          0.005353056124037706,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5191181794020012,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5191181794020012,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.013270446437883204,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.1991363615862545,
+        "size": [
+          0.05356568248385109,
+          0.06,
+          0.055
+        ],
+        "mass": 0.19311187211277103,
+        "start_local": [
+          -1.9,
+          0.0036017097321118935,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9207739555725856,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9207739555725856,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.019485021082802142,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.022493703357951783,
+        "size": [
+          0.04589913156079008,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3575167872562798,
+        "start_local": [
+          -1.9,
+          0.0019148563310881078,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.36889513525723344,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.36889513525723344,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.017249698562863056,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.16432520181025628,
+        "size": [
+          0.053650598956419625,
+          0.06,
+          0.055
+        ],
+        "mass": 0.1596569335736148,
+        "start_local": [
+          -1.9,
+          0.048435959104840776,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5804750003549826,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5804750003549826,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.010108586421857066,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.17405080448910856,
+        "size": [
+          0.044623573121316505,
+          0.06,
+          0.055
+        ],
+        "mass": 0.44784685597451857,
+        "start_local": [
+          -1.9,
+          -0.027672772937766356,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8355466414977457,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8355466414977457,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.011732275519315702,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.09840931081679924,
+        "size": [
+          0.04467061926609412,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3627011493788034,
+        "start_local": [
+          -1.9,
+          0.029575680274795194,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.38322775796722336,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.38322775796722336,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.013239258082618843,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.0453710492063491,
+        "size": [
+          0.04411753973352399,
+          0.06,
+          0.055
+        ],
+        "mass": 0.26349631647566885,
+        "start_local": [
+          -1.9,
+          0.05920285407255321,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.6739521171857306,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.6739521171857306,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.01581592926101771,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.10806898721779036,
+        "size": [
+          0.04475629743764205,
+          0.06,
+          0.055
+        ],
+        "mass": 0.18519975641724626,
+        "start_local": [
+          -1.9,
+          -0.049126823984162085,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8043235535515512,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8043235535515512,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.018574204391346886,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.02881844435725943,
+            0.023289999999999922,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.8043235535515512,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.04791436643756006,
+        "size": [
+          0.03862630340276803,
+          0.06,
+          0.055
+        ],
+        "mass": 0.32716265378883236,
+        "start_local": [
+          -1.9,
+          -0.05801041974438601,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.3272554713432493,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.3272554713432493,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02971917694880999,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            -0.015721293954788256,
+            0.023289999999999977,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.3272554713432493,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.07325413698507952,
+        "size": [
+          0.05276898921689785,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3393512658761474,
+        "start_local": [
+          -1.9,
+          -0.0014109171179442354,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.5429589943039729,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.5429589943039729,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.009834458142174804,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.038931587743451304,
+            0.023290000000000012,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.5429589943039729,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.10655758814697283,
+        "size": [
+          0.051902716146932114,
+          0.06,
+          0.055
+        ],
+        "mass": 0.4031131209682691,
+        "start_local": [
+          -1.9,
+          0.04894897449665782,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 1.0403153590037229,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 1.0403153590037229,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.01857770951516724,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.08248978464542381,
+            0.023290000000000033,
+            0.8677792636065549
+          ],
+          "velocity": [
+            1.0403153590037229,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1925482102175407,
+        "size": [
+          0.045262597944792066,
+          0.06,
+          0.055
+        ],
+        "mass": 0.1,
+        "start_local": [
+          -1.9,
+          -0.017363408777734395,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.75,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.75,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.027178152302868852,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.054844814922002855,
+        "size": [
+          0.056460566386302716,
+          0.06,
+          0.055
+        ],
+        "mass": 0.1,
+        "start_local": [
+          -1.9,
+          0.017459060419655892,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.010792773734133572,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.11564177640590592,
+        "size": [
+          0.05452261532520353,
+          0.06,
+          0.055
+        ],
+        "mass": 0.1,
+        "start_local": [
+          -1.9,
+          0.04379150753879536,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02445659124131543,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.19652718738366318,
+        "size": [
+          0.05338896307399432,
+          0.06,
+          0.055
+        ],
+        "mass": 0.1,
+        "start_local": [
+          -1.9,
+          0.041619890647809465,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 1.0,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 1.0,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.005683761016746641,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.024634992129751315,
+        "size": [
+          0.05289893594813231,
+          0.06,
+          0.055
+        ],
+        "mass": 0.23333333333333334,
+        "start_local": [
+          -1.9,
+          -0.0003710369062155591,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.75,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.75,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.01478038791739459,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1314324943696052,
+        "size": [
+          0.04261372275475571,
+          0.06,
+          0.055
+        ],
+        "mass": 0.23333333333333334,
+        "start_local": [
+          -1.9,
+          -0.01895673817968093,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.00806973061898944,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.12303106982807523,
+        "size": [
+          0.03908593836748883,
+          0.06,
+          0.055
+        ],
+        "mass": 0.23333333333333334,
+        "start_local": [
+          -1.9,
+          -0.04932355657762637,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02207429378706119,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.10024816620566437,
+        "size": [
+          0.04008310910188093,
+          0.06,
+          0.055
+        ],
+        "mass": 0.23333333333333334,
+        "start_local": [
+          -1.9,
+          -0.04109903747186479,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 1.0,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 1.0,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.0026257387536908483,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.06371573875368597,
+            0.02328999999999995,
+            0.8677792636065549
+          ],
+          "velocity": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.14832769850597574,
+        "size": [
+          0.048760811265012215,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3666666666666667,
+        "start_local": [
+          -1.9,
+          -0.020647264719056403,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.75,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.75,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.023901618459259442,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.0196883815407376,
+            0.02328999999999995,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.75,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.022749278861648764,
+        "size": [
+          0.04529160405116001,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3666666666666667,
+        "start_local": [
+          -1.9,
+          0.0135198604949157,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.02116784483137495,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.025922155168622944,
+            0.023290000000000075,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.8,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.05254443951237661,
+        "size": [
+          0.04384716471287347,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3666666666666667,
+        "start_local": [
+          -1.9,
+          -0.016302037611455406,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.02493151224147111,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.44,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 2.0,
+        "retreat_s": 2.0,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true,
+        "frozen_retreat": {
+          "time": 2.4504724608520627,
+          "position": [
+            0.07902151224146689,
+            0.023289999999999977,
+            0.8677792636065549
+          ],
+          "velocity": [
+            0.9,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "direct": true
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.0795970901631727,
+        "size": [
+          0.05324851621443982,
+          0.06,
+          0.055
+        ],
+        "mass": 0.3666666666666667,
+        "start_local": [
+          -1.9,
+          0.037053313332046575,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 1.0,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 1.0,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.014135964575816895,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.20086862931121927,
+        "size": [
+          0.048935673228176844,
+          0.06,
+          0.055
+        ],
+        "mass": 0.5,
+        "start_local": [
+          -1.9,
+          -0.039042371018065326,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.75,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.75,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": -0.025730406194569948,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.18495969739827037,
+        "size": [
+          0.045758629385422446,
+          0.06,
+          0.055
+        ],
+        "mass": 0.5,
+        "start_local": [
+          -1.9,
+          -0.021217131230615402,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.8,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.8,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.018969932048760955,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": 0.1635549456625939,
+        "size": [
+          0.0467835126294072,
+          0.06,
+          0.055
+        ],
+        "mass": 0.5,
+        "start_local": [
+          -1.9,
+          0.033014177866984185,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 0.9,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 0.9,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.002306994219192414,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    },
+    {
+      "scene": {
+        "center": [
+          0.0,
+          0.0,
+          0.5401
+        ],
+        "target_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "yaw": 0.0,
+        "relative_yaw": -0.1598789402791073,
+        "size": [
+          0.05995397955215869,
+          0.06,
+          0.055
+        ],
+        "mass": 0.5,
+        "start_local": [
+          -1.9,
+          -0.03255414430719859,
+          0.23226832360655517
+        ],
+        "velocity_local": [
+          0.12,
+          0.0,
+          0.0
+        ],
+        "grasp_speed": 1.0,
+        "thrust_scale": 1.0,
+        "axial_offset": 0.0,
+        "approach_s": 3.0,
+        "final_s": 2.0,
+        "support_height": 0.5
+      },
+      "candidate": {
+        "approach_s": 1.4,
+        "final_s": 0.6304724608520628,
+        "grasp_speed": 1.0,
+        "pregrasp_offset": [
+          -0.65,
+          0.0,
+          0.0
+        ],
+        "grasp_z_offset": -0.02462073639344483,
+        "axial_offset": 0.01732918490415896,
+        "contact_run_s": 0.35,
+        "contact_coast_s": 0.16,
+        "contact_brake_s": 0.28,
+        "close_lead_s": 0.52,
+        "reel_speed": 0.25,
+        "winch_force": 50.0,
+        "retreat_delay_s": 0.0,
+        "lift_m": 0.25,
+        "lift_forward_m": 0.26,
+        "forward_m": 0.48,
+        "lift_s": 1.05,
+        "retreat_s": 1.8,
+        "ctbr_after_load": false,
+        "maintain_reel_tension": true
+      },
+      "direct": false
+    }
+  ],
+  "device": "cuda",
+  "initial_log_std": [
+    -3.9914095401763916,
+    -3.5002174377441406,
+    -3.498080015182495,
+    -3.49930477142334
+  ],
+  "training_episode_statistics": {
+    "completed": 57,
+    "final_holding": 12,
+    "terminated_early": 25
+  },
+  "additional_steps": 16384,
+  "steps": 81920
+}
