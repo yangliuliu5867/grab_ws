@@ -21,7 +21,7 @@ QuadratureResolution: 4
 debug: true
 
 Drone:
-  mass: 1.17
+  mass: 1.875
   kf: 8.98132e-9
   km: 2.1e-10
   J: [0.01, 0.01, 0.013]

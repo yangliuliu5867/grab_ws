@@ -19,7 +19,7 @@ class NMPC_Ctrller_simple
 {
     private:
         /*unchanged parameters*/
-        const double drone_mass = 1.874; //无人机质量0.9
+        const double drone_mass = 1.875; //无人机质量0.9
         const double world_gravity_acc = 9.8015; //重力加速度
         const double drone_arm_L = 0.125; //无人机机臂长度0.18
 

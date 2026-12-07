@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <launch>
   <!-- 只记录 NMPC 实际发送的油门和电池电压，不启动任何控制器。 -->
-  <arg name="mass_kg" default="1.17" />
+  <arg name="mass_kg" default="1.875" />
   <arg name="min_battery_voltage" default="13.2" />
   <arg name="output_csv" default="$(env HOME)/.ros/nmpc_thrust_calibration.csv" />
 

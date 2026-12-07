@@ -2,12 +2,12 @@
 # Keep this file as the single source of truth and mirror values into
 # node-specific config files when required by their implementation.
 
-VehicleMass: 1.17
+VehicleMass: 1.875
 GravAcc: 9.81
 VehicleInertia: [0.01, 0.01, 0.013]
 
 VehicleModel:
-  mass: 1.17
+  mass: 1.875
   gravity: 9.81
   inertia: [0.01, 0.01, 0.013]
   arm_length: 0.26
