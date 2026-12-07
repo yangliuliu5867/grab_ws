@@ -2,7 +2,7 @@
 <package format="2">
   <name>real_flight_bringup</name>
   <version>0.0.1</version>
-  <description>Bringup package for real-flight pipeline without MuJoCo simulation bridge.</description>
+  <description>Minimal real-flight bringup (Point-LIO localization, NMPC config, thrust calibration).</description>
 
   <maintainer email="user@example.com">real_flight_user</maintainer>
   <license>Apache-2.0</license>
@@ -29,9 +29,6 @@
   <exec_depend>quadrotor_msgs</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>fsm_ctrl</exec_depend>
-  <exec_depend>external_wrench_estimation</exec_depend>
-  <exec_depend>intention_get_corridor</exec_depend>
-  <exec_depend>traj_gen_in_corridor</exec_depend>
 
   <export/>
 </package>
