@@ -77,6 +77,8 @@ class GraspPlannerNode:
         self.target_timeout_s = float(rospy.get_param('~target_timeout_s', 0.35))
         self.use_static_target_without_mocap = bool(rospy.get_param('~use_static_target_without_mocap', False))
         self.allow_manual_trigger = bool(rospy.get_param('~allow_manual_trigger', False))
+        self.hover_altitude = float(rospy.get_param('~hover_altitude', 1.20))
+        self.multi_segment = rospy.get_param('/Mission/mode', 'single') == 'multi'
 
         self._lock = threading.Lock()
         self.pos: np.ndarray | None = None
@@ -104,6 +106,11 @@ class GraspPlannerNode:
         self.mission_start_time: rospy.Time | None = None
         self.trajectory_id = 0
         self._last_logged_phase = ''
+        self._planning = False
+        self._planning_generation = 0
+        self._prepared_plan = None
+        self._hover_since = None
+        self._retry_after = rospy.Time(0)
 
         self.cmd_pub = rospy.Publisher(
             rospy.get_param('~position_command_topic', '/position_command'),
@@ -135,7 +142,6 @@ class GraspPlannerNode:
                          queue_size=10, tcp_nodelay=True)
         rospy.Subscriber('/grab_sim2real/target_twist', TwistStamped, self._target_twist_cb,
                          queue_size=10, tcp_nodelay=True)
-        rospy.Subscriber('/traj_start_trigger', PoseStamped, self._fsm_trigger_cb, queue_size=5)
         rospy.Subscriber('/fsm_ctrl/command', Int32, self._fsm_cb, queue_size=10)
         rospy.Subscriber('/grab_sim2real/trigger', Bool, self._manual_trigger_cb, queue_size=5)
         rospy.Subscriber('/grab_sim2real/actuator_state', Float64MultiArray, self._actuator_state_cb,
@@ -176,10 +182,15 @@ class GraspPlannerNode:
 
     def _mavros_state_cb(self, msg: State):
         with self._lock:
+            was_flying = self.armed and self.offboard
             self.armed = bool(msg.armed)
             self.offboard = (msg.mode == 'OFFBOARD')
+            if was_flying and not (self.armed and self.offboard):
+                self._stop_mission_locked('left_armed_offboard')
 
     def _target_cb(self, msg: PoseStamped):
+        if self.use_static_target_without_mocap:
+            return
         p = msg.pose.position
         q = msg.pose.orientation
         if not all(map(math.isfinite, (p.x, p.y, p.z, q.x, q.y, q.z, q.w))):
@@ -192,6 +203,8 @@ class GraspPlannerNode:
                                np.round(self.target_center, 3).tolist(), self.target_yaw)
 
     def _target_twist_cb(self, msg: TwistStamped):
+        if self.use_static_target_without_mocap:
+            return
         v = msg.twist.linear
         if all(map(math.isfinite, (v.x, v.y, v.z))):
             with self._lock:
@@ -220,102 +233,170 @@ class GraspPlannerNode:
         with self._lock:
             self.grasp_confirmed = bool(msg.data)
 
-    def _stop_and_reset_mission(self, reason: str):
-        with self._lock:
-            was_active = self.mission_start_time is not None
-            hold_load = self.runtime.confirmed_latch
-            measured_delta = self.measured_delta
-            self.mission_start_time = None
-            self.runtime.abort_mission()
-        act_stop = self.runtime.actuator.stop_command(measured_delta, hold_load=hold_load)
-        self._publish_actuator(act_stop)
+    def _stop_mission_locked(self, reason: str):
+        self._planning_generation += 1
+        self._prepared_plan = None
+        self._hover_since = None
+        was_active = self.mission_start_time is not None
+        hold_load = self.runtime.confirmed_latch
+        self.mission_start_time = None
+        self.runtime.abort_mission()
+        self._publish_actuator(self.runtime.actuator.stop_command(self.measured_delta, hold_load=hold_load))
         self.loaded_pub.publish(Bool(data=hold_load))
         self.phase_pub.publish(String(data='idle'))
         if was_active:
             rospy.logwarn('Grasp mission stopped (%s); hold_load=%s', reason, hold_load)
 
-    def _start_mission(self, source: str):
-        now = rospy.Time.now()
-        with self._lock:
-            pos = None if self.pos is None else self.pos.copy()
-            vel = self.vel.copy()
-            yaw = float(self.yaw)
-            pose_ok = self.pose_rx_time is not None and (now - self.pose_rx_time).to_sec() <= self.state_timeout_s
-            vel_ok = self.vel_rx_time is not None and (now - self.vel_rx_time).to_sec() <= self.state_timeout_s
-            target_ok = self.use_static_target_without_mocap or (
-                self.target_rx_time is not None and (now - self.target_rx_time).to_sec() <= self.target_timeout_s
-            )
-            t_center = self.target_center.copy()
-            t_yaw = float(self.target_yaw)
-            goal = self.delivery_goal.copy()
-            d0 = 0.0 if self.measured_delta is None else float(self.measured_delta)
-            dd0 = float(self.measured_delta_dot)
-            act_ok = (
-                bool(self.runtime.actuator.config.allow_uncalibrated_dry_run)
-                or (
-                    self.actuator_ready
-                    and self.actuator_rx_time is not None
-                    and (now - self.actuator_rx_time).to_sec() <= self.state_timeout_s
-                )
-            )
+    def _readiness_error(self, now):
+        if self.pos is None or any(
+            stamp is None or (now - stamp).to_sec() > self.state_timeout_s
+            for stamp in (self.pose_rx_time, self.vel_rx_time)
+        ):
+            return 'vehicle pose/velocity missing or stale'
+        if not self.use_static_target_without_mocap and (
+            self.target_rx_time is None or (now - self.target_rx_time).to_sec() > self.target_timeout_s
+        ):
+            return 'target pose missing or stale'
+        if not self.runtime.actuator.config.allow_uncalibrated_dry_run and (
+            not self.actuator_ready or self.actuator_rx_time is None
+            or (now - self.actuator_rx_time).to_sec() > self.state_timeout_s
+        ):
+            return 'M2006 actuator not calibrated/homed/ready'
+        return None
 
-        if pos is None or not pose_ok or not vel_ok:
-            rospy.logerr('Refusing grasp mission (%s): vehicle pose/velocity missing or stale', source)
-            return
-        if not target_ok:
-            rospy.logerr('Refusing grasp mission (%s): mocap /grab_sim2real/target_pose missing or stale', source)
-            return
-        if not act_ok:
-            rospy.logerr('Refusing grasp mission (%s): M2006 actuator not calibrated/homed/ready', source)
-            return
+    def _start_state(self):
+        return (self.pos.copy(), self.vel.copy(), self.yaw,
+                self.measured_delta if self.measured_delta is not None else 0.0,
+                self.measured_delta_dot)
 
+    def _matches_start(self, start):
+        pos, vel, yaw, delta, delta_dot = self._start_state()
+        yaw_error = math.atan2(math.sin(yaw - start[2]), math.cos(yaw - start[2]))
+        return (np.linalg.norm(pos - start[0]) <= 0.06
+                and np.linalg.norm(vel - start[1]) <= 0.10
+                and abs(yaw_error) <= math.radians(8.0)
+                and abs(delta - start[3]) <= 0.005
+                and abs(delta_dot - start[4]) <= 0.025)
+
+    def _queue_plan_locked(self, source, *, prepare=False, manual=False):
+        if self._planning or self.mission_start_time is not None:
+            return
+        error = self._readiness_error(rospy.Time.now())
+        if error:
+            rospy.logwarn('Refusing grasp mission (%s): %s', source, error)
+            return
+        start = self._start_state()
+        target = self.target_center.copy(), self.target_yaw, self.delivery_goal.copy()
+        self._planning = True
+        self.phase_pub.publish(String(data='planning'))
+        rospy.loginfo('Solving 5D MINCO grasp mission (%s)', source)
+        threading.Thread(
+            target=self._solve_plan, args=(self._planning_generation, source, start, target, prepare, manual),
+            daemon=True,
+        ).start()
+
+    def _solve_plan(self, generation, source, start, target, prepare, manual):
+        # Keep a solve in its own runtime until the flight state accepts it.
         try:
-            mission = self.runtime.plan(
-                pos, vel, t_center, t_yaw, goal,
-                initial_yaw=yaw, delta0=d0, delta_dot0=dd0,
+            candidate = PlannerRuntime(self.runtime.cfg, self.runtime.actuator.config)
+            pos, vel, yaw, delta, delta_dot = start
+            mission = candidate.plan(
+                pos, vel, *target, initial_yaw=yaw, delta0=delta, delta_dot0=delta_dot,
                 obstacles=(), enforce_calibration=True,
             )
         except Exception as exc:
-            rospy.logerr('5D MINCO planning rejected (%s): %s', source, exc)
-            self._stop_and_reset_mission('planning_failed')
+            with self._lock:
+                self._planning = False
+                if generation == self._planning_generation:
+                    self._retry_after = rospy.Time.now() + rospy.Duration(3.0)
+                    self.phase_pub.publish(String(data='idle'))
+                    rospy.logerr('5D MINCO planning rejected (%s): %s', source, exc)
             return
 
         with self._lock:
-            self.trajectory_id += 1
-            traj_id = self.trajectory_id
-            self.mission_start_time = rospy.Time.now()
-            self._last_logged_phase = ''
+            self._planning = False
+            if generation != self._planning_generation:
+                return
+            now = rospy.Time.now()
+            valid_command = manual or (
+                self.armed and self.offboard and (
+                    self.fsm_cmd == 3 if prepare else self.fsm_cmd in (5, 6)
+                )
+            )
+            if not valid_command or self._readiness_error(now) or not self._matches_start(start):
+                self._retry_after = now + rospy.Duration(1.0)
+                self.phase_pub.publish(String(data='idle'))
+                rospy.logwarn('Discarded grasp plan (%s): vehicle or actuator state changed during solve', source)
+                return
+            if prepare:
+                self._prepared_plan = (candidate, start)
+                self.phase_pub.publish(String(data='plan_ready'))
+                rospy.loginfo('5D MINCO grasp plan ready (solve=%.1f ms); press 5 to execute', mission.solve_time_ms)
+            else:
+                self._activate_plan_locked(candidate, source, now)
+
+    def _activate_plan_locked(self, candidate, source, now):
+        self._prepared_plan = None
+        self.runtime = candidate
+        self.trajectory_id += 1
+        self.mission_start_time = now
+        self._last_logged_phase = ''
+        mission = candidate.mission
         rospy.loginfo(
             'Started 5D MINCO grasp mission #%d via %s (solve=%.1f ms, grasp=%.2f s, firm=%.2f s, end=%.2f s)',
-            traj_id, source, mission.solve_time_ms, mission.grasp_time, mission.firm_time, mission.end_time,
+            self.trajectory_id, source, mission.solve_time_ms, mission.grasp_time, mission.firm_time, mission.end_time,
         )
 
-    def _fsm_trigger_cb(self, msg: PoseStamped):
-        tag = msg.header.frame_id.strip().lower()
-        if tag in ('start', 'segment'):
-            self._start_mission(f'traj_start_trigger:{tag}')
-        elif tag == 'stop':
-            self._stop_and_reset_mission('traj_start_trigger:stop')
+    def _prepare_in_hover_locked(self, now):
+        if not self.use_static_target_without_mocap or self.fsm_cmd != 3:
+            return
+        ready = self.armed and self.offboard and not self._readiness_error(now)
+        if self._prepared_plan is not None:
+            if ready and self._matches_start(self._prepared_plan[1]):
+                return
+            self._prepared_plan = None
+            self._hover_since = None
+            self.phase_pub.publish(String(data='idle'))
+        if (not ready or abs(self.pos[2] - self.hover_altitude) > 0.12
+                or np.linalg.norm(self.vel) > 0.08 or abs(self.measured_delta_dot) > 0.015):
+            self._hover_since = None
+            return
+        if self._hover_since is None:
+            self._hover_since = now
+        elif (now - self._hover_since).to_sec() >= 0.5 and now >= self._retry_after:
+            self._queue_plan_locked('fixed_target_hover', prepare=True)
 
     def _fsm_cb(self, msg: Int32):
         new_cmd = int(msg.data)
         with self._lock:
             prev_cmd = self.fsm_cmd
+            if new_cmd == prev_cmd:
+                return
             self.fsm_cmd = new_cmd
-            active = self.mission_start_time is not None
-        if new_cmd == 5 and prev_cmd != 5 and not active:
-            self._start_mission('fsm_cmd_5')
-        elif prev_cmd in (5, 6) and new_cmd not in (5, 6) and active:
-            self._stop_and_reset_mission(f'fsm_cmd_{prev_cmd}_to_{new_cmd}')
+            if new_cmd == 5 and self.use_static_target_without_mocap:
+                now = rospy.Time.now()
+                if (self._prepared_plan is not None and self.armed and self.offboard
+                        and not self._readiness_error(now) and self._matches_start(self._prepared_plan[1])):
+                    self._activate_plan_locked(self._prepared_plan[0], 'prepared_fsm_cmd_5', now)
+                else:
+                    self._stop_mission_locked('prepared_plan_unavailable')
+                    rospy.logwarn('No valid prepared grasp plan; return to cmd 3 and wait for plan_ready before pressing 5')
+                return
+            if prev_cmd in (3, 5, 6):
+                self._stop_mission_locked(f'fsm_cmd_{prev_cmd}_to_{new_cmd}')
+            if not (self.armed and self.offboard):
+                return
+            if new_cmd == 5 or (new_cmd == 6 and self.multi_segment):
+                self._queue_plan_locked(f'fsm_cmd_{new_cmd}')
 
     def _manual_trigger_cb(self, msg: Bool):
-        if not msg.data:
-            self._stop_and_reset_mission('manual_trigger_false')
-            return
-        if not self.allow_manual_trigger:
-            rospy.logwarn('Ignored /grab_sim2real/trigger (set ~allow_manual_trigger:=true for bench debug)')
-            return
-        self._start_mission('manual_trigger')
+        with self._lock:
+            if not msg.data:
+                self._stop_mission_locked('manual_trigger_false')
+            elif self.allow_manual_trigger:
+                self._queue_plan_locked('manual_trigger', manual=True)
+            else:
+                rospy.logwarn('Ignored /grab_sim2real/trigger (set ~allow_manual_trigger:=true for bench debug)')
 
     def _publish_actuator(self, act):
         act_msg = Float64MultiArray()
@@ -344,9 +425,10 @@ class GraspPlannerNode:
 
     def _timer_cb(self, _event):
         with self._lock:
-            if self.mission_start_time is None or self.pos is None:
-                return
             now = rospy.Time.now()
+            if self.mission_start_time is None:
+                self._prepare_in_hover_locked(now)
+                return
             elapsed = (now - self.mission_start_time).to_sec()
             pos = self.pos.copy()
             vel = self.vel.copy()
@@ -361,44 +443,44 @@ class GraspPlannerNode:
             act_fault = self.actuator_fault
             traj_id = self.trajectory_id
 
-        cmd, horizon, act = self.runtime.step_closed_loop(
-            elapsed_s=elapsed,
-            pos_world=pos,
-            vel_world=vel,
-            quat_xyzw=quat,
-            gyro_body=gyro,
-            target_vel_world=t_vel,
-            measured_delta_m=m_delta,
-            measured_delta_dot_m_s=m_delta_dot,
-            grasp_confirmed=confirmed,
-            actuator_empty_limit=empty_lim,
-            actuator_load_lost=load_lost,
-            actuator_fault=act_fault,
-        )
+            cmd, horizon, act = self.runtime.step_closed_loop(
+                elapsed_s=elapsed,
+                pos_world=pos,
+                vel_world=vel,
+                quat_xyzw=quat,
+                gyro_body=gyro,
+                target_vel_world=t_vel,
+                measured_delta_m=m_delta,
+                measured_delta_dot_m_s=m_delta_dot,
+                grasp_confirmed=confirmed,
+                actuator_empty_limit=empty_lim,
+                actuator_load_lost=load_lost,
+                actuator_fault=act_fault,
+            )
 
-        # Publish 9-point NMPC reference horizon (dt=0.05 s) + current single-point reference
-        horizon_msg = PositionCommandArray()
-        horizon_msg.header.stamp = now
-        horizon_msg.header.frame_id = self.frame_id
-        horizon_msg.dt = HORIZON_DT
-        for k in range(HORIZON_POINTS):
-            pt_stamp = now + rospy.Duration.from_sec(k * HORIZON_DT)
-            horizon_msg.points.append(self._build_pos_cmd(horizon[k], pt_stamp, traj_id))
-        self.horizon_pub.publish(horizon_msg)
-        self.cmd_pub.publish(self._build_pos_cmd(horizon[0], now, traj_id))
+            # Publish 9-point NMPC reference horizon (dt=0.05 s) + current single-point reference
+            horizon_msg = PositionCommandArray()
+            horizon_msg.header.stamp = now
+            horizon_msg.header.frame_id = self.frame_id
+            horizon_msg.dt = HORIZON_DT
+            for k in range(HORIZON_POINTS):
+                pt_stamp = now + rospy.Duration.from_sec(k * HORIZON_DT)
+                horizon_msg.points.append(self._build_pos_cmd(horizon[k], pt_stamp, traj_id))
+            self.horizon_pub.publish(horizon_msg)
+            self.cmd_pub.publish(self._build_pos_cmd(horizon[0], now, traj_id))
 
-        self._publish_actuator(act)
-        self.loaded_pub.publish(Bool(data=cmd['loaded']))
+            self._publish_actuator(act)
+            self.loaded_pub.publish(Bool(data=cmd['loaded']))
 
-        phase_label = cmd['phase'] if not cmd['fail_reason'] else f"failed:{cmd['fail_reason']}"
-        if phase_label != self._last_logged_phase:
-            self._last_logged_phase = phase_label
-            self.phase_pub.publish(String(data=phase_label))
-            if cmd['phase'] == 'failed':
-                rospy.logerr('Grasp mission entered FAIL-SAFE HOLD: %s', cmd['fail_reason'])
-            else:
-                rospy.loginfo('Grasp mission phase -> %s (t=%.2f s, loaded=%s)',
-                              phase_label, elapsed, cmd['loaded'])
+            phase_label = cmd['phase'] if not cmd['fail_reason'] else f"failed:{cmd['fail_reason']}"
+            if phase_label != self._last_logged_phase:
+                self._last_logged_phase = phase_label
+                self.phase_pub.publish(String(data=phase_label))
+                if cmd['phase'] == 'failed':
+                    rospy.logerr('Grasp mission entered FAIL-SAFE HOLD: %s', cmd['fail_reason'])
+                else:
+                    rospy.loginfo('Grasp mission phase -> %s (t=%.2f s, loaded=%s)',
+                                  phase_label, elapsed, cmd['loaded'])
 
 
 if __name__ == '__main__':

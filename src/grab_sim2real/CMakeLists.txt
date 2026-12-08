@@ -11,10 +11,16 @@ find_package(catkin REQUIRED COMPONENTS
   mavros_msgs
   quadrotor_msgs
 )
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+include(cpp/grab_minco_target.cmake)
 
 catkin_python_setup()
 
 catkin_package()
+
+install(TARGETS grab_minco_cpp
+  LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+)
 
 catkin_install_python(PROGRAMS
   scripts/grasp_planner_node.py

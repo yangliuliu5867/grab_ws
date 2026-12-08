@@ -12,9 +12,14 @@ from scipy.optimize import brentq, minimize
 from .capture_dynamics import CaptureDynamics, MAX_PAYLOAD_MASS_KG
 from .se3_envelope import SIGNS, BARE_ENVELOPE
 from .minco import _basis, _minco, _sample, _GAUSS_U, _GAUSS_W, _EXACT_JERK_BASIS
+from ._minco_cpp import create_problem
 from .planning import JointPlan, rotz
 from .safe_corridor import _bezier, _norm_bound, _POWER_TO_BEZIER, _split
 from .winch_kinematics import default_kinematics
+
+
+_HARD_MARGIN_TOLERANCE = 1.e-8
+_ACTIVE_ROW_TOLERANCE = 1.e-12
 
 
 @lru_cache(maxsize=16)
@@ -22,7 +27,7 @@ def _quadrature(count):
     u = np.linspace(0., 1., count)
     w = np.full(count, 1. / (count - 1))
     w[[0, -1]] *= .5
-    return u, w, np.stack([_basis(u, r) for r in range(4)])
+    return u, w, np.concatenate([_basis(u, r) for r in range(4)])
 
 
 @lru_cache(maxsize=1)
@@ -85,8 +90,38 @@ def _normalize(vector, derivative):
 
 
 def _cross(a, da, b, db):
-    return (np.cross(a, b), np.cross(da, b[..., None], axisa=-2, axisb=-2, axisc=-2)
-            + np.cross(a[..., None], db, axisa=-2, axisb=-2, axisc=-2))
+    a0, a1, a2 = (a[..., i] for i in range(3))
+    b0, b1, b2 = (b[..., i] for i in range(3))
+    da0, da1, da2 = (da[..., i, :] for i in range(3))
+    db0, db1, db2 = (db[..., i, :] for i in range(3))
+    value = np.stack((a1*b2-a2*b1, a2*b0-a0*b2, a0*b1-a1*b0), axis=-1)
+    derivative = np.stack((
+        da1*b2[..., None]+a1[..., None]*db2-da2*b1[..., None]-a2[..., None]*db1,
+        da2*b0[..., None]+a2[..., None]*db0-da0*b2[..., None]-a0[..., None]*db2,
+        da0*b1[..., None]+a0[..., None]*db1-da1*b0[..., None]-a1[..., None]*db0,
+    ), axis=-2)
+    return value, derivative
+
+
+def _constraint_rows(blocks, condensed):
+    """Flatten blocks of inequality groups or retain each group's worst row."""
+    margins, derivatives = [], []
+    for values, jacobian in blocks:
+        if condensed:
+            groups = np.arange(len(values))
+            minima = values.min(axis=1)
+            # Pick a stable Jacobian for rows tied to numerical precision.
+            tolerance = _ACTIVE_ROW_TOLERANCE*np.maximum(1., np.abs(minima))
+            worst = (values <= (minima+tolerance)[:, None]).argmax(axis=1)
+            values, jacobian = minima, jacobian[groups, worst]
+        margins.append(values.ravel())
+        derivatives.append(jacobian.reshape(-1, jacobian.shape[-1]))
+    return np.concatenate(margins), np.concatenate(derivatives)
+
+
+def _hard_feasible(*blocks):
+    return all(np.isfinite(margins).all() and np.all(margins >= -_HARD_MARGIN_TOLERANCE)
+               for margins in blocks)
 
 
 def _dot(a, da, b, db):
@@ -196,31 +231,33 @@ class _Problem:
                     max(.65, 1.35*closed / kinematics.v_max), 1.45])]
         self.seed = np.r_[self.seed, [yaw-.25*self.yaw_delta, yaw, yaw]]
         self.samples = max(samples, 49)
+        self._cached_params = None
+        self._cached_trajectory = None
 
-    def coefficients(self, params, differentiate=False):
+    def _trajectory_data(self, params):
+        if self._cached_params is not None and np.array_equal(self._cached_params, params):
+            return self._cached_trajectory
         # XYZ and spool retain the legacy 16-parameter layout. Three yaw knot
         # values extend that layout; all five channels share optimized times.
         duration = np.exp(params[12:16])
         points = np.vstack([self.start[:4], params[:12].reshape(3, 4), self.finish[:4]])
-        spatial = _minco(points, duration, self.start_derivatives[:, :4],
-                         self.finish_derivatives[:, :4], differentiate)
+        coefficients, derivative = _minco(points, duration, self.start_derivatives[:, :4],
+                                          self.finish_derivatives[:, :4], True)
         headings = np.r_[self.start[4], params[16:19], self.finish[4]][:, None]
-        heading = _minco(headings, duration, self.start_derivatives[:, 4:],
-                         self.finish_derivatives[:, 4:], differentiate, fixed_velocity_knots=(2,), fixed_acceleration_knots=(2,))
-        if not differentiate:
-            return np.concatenate((spatial, heading), axis=-1)
-        coefficients, derivative = spatial
-        yaw_coefficients, yaw_derivative = heading
+        yaw_coefficients, yaw_derivative = _minco(
+            headings, duration, self.start_derivatives[:, 4:], self.finish_derivatives[:, 4:], True,
+            fixed_velocity_knots=(2,), fixed_acceleration_knots=(2,))
         dc = np.zeros((4, 6, 5, self.parameter_count))
         dc[:, :, :4, :16] = derivative
         dc[:, :, 4:5, 16:19] = yaw_derivative[:, :, :, :3]
         dc[:, :, 4:5, 12:16] = yaw_derivative[:, :, :, 3:]
-        return np.concatenate((coefficients, yaw_coefficients), axis=-1), dc
+        self._cached_params = params.copy()
+        self._cached_trajectory = duration, np.concatenate((coefficients, yaw_coefficients), axis=-1), dc
+        return self._cached_trajectory
 
-    def winch_constraints(self, params):
+    def winch_constraints(self, params, *, condition_start=False):
         """Physical travel/rate margins at every polynomial extremum and endpoint."""
-        duration = np.exp(params[12:16])
-        coefficients, dc = self.coefficients(params, True)
+        duration, coefficients, dc = self._trajectory_data(params)
         margins, derivatives = [], []
         for segment in range(4):
             for order, limit in ((0, self.kinematics.delta_max), (1, self.kinematics.v_max)):
@@ -242,15 +279,28 @@ class _Problem:
                 low, high = np.argmin(values), np.argmax(values)
                 margins.extend((values[low]+(limit if order else 0.), limit-values[high]))
                 derivatives.extend((derivative[low], -derivative[high]))
+        if condition_start and self.start[3] == 0. and np.all(self.start_derivatives[:, 3] == 0.):
+            # At the fully open, stationary boundary, travel is u³ q(u).
+            # Use min q >= 0 to avoid a flat extremum merging with u = 0.
+            q = coefficients[0, 3:, 3]
+            u = np.array([0., 1.])
+            if q[2] > 0. and -2.*q[2] < q[1] < 0.:
+                u = np.r_[u, -q[1]/(2.*q[2])]
+            basis = np.stack((np.ones_like(u), u, u*u), axis=-1)
+            values = basis @ q
+            worst = np.argmin(values)
+            margins[0] = values[worst]
+            derivatives[0] = basis[worst] @ dc[0, 3:, 3]
         return np.asarray(margins), np.asarray(derivatives)
 
-    def evaluate(self, params, *, violations=False, physical_constraints=False):
+    def evaluate(self, params, *, violations=False, physical_constraints=False, condensed=False):
         u, weights, basis = _quadrature(max(self.samples, 97) if violations or physical_constraints else self.samples)
-        duration = np.exp(params[12:16])
-        coefficients, dc = self.coefficients(params, True)
+        duration, coefficients, dc = self._trajectory_data(params)
         scale = duration[None, :, None, None]**-np.arange(4)[:, None, None, None]
-        values = np.einsum('rki,sid->rskd', basis, coefficients) * scale
-        deriv = np.einsum('rki,sidp->rskdp', basis, dc) * scale[..., None]
+        # Batched products put the segment axis first. Restore derivative order first.
+        values = (basis @ coefficients).reshape(4, 4, len(u), 5).swapaxes(0, 1) * scale
+        deriv = (basis @ dc.reshape(4, 6, -1)).reshape(4, 4, len(u), 5, self.parameter_count)
+        deriv = deriv.swapaxes(0, 1) * scale[..., None]
         for segment in range(4):
             deriv[:, segment, :, :, 12 + segment] -= values[:, segment] * np.arange(4)[:, None, None]
         position, velocity, acceleration, jerk = values[..., :3]
@@ -277,14 +327,22 @@ class _Problem:
         height, dheight = _dot(z_row[..., None, :], dz_row[..., None, :, :], tips, tip_gradient)
         height += position[..., 2, None]
         dheight += dp[..., 2, None, :]
-        rotation_all = np.stack((xb, yb, zb), axis=-1)
-        drotation_all = np.stack((dxb, dyb, dzb), axis=-2)
-        below, above = np.asarray(self.collision_envelope)
-        body_vertices = (above-below)/2. + SIGNS*(above+below)/2.
-        world_vertices = position[..., None, :] + np.einsum('skij,vj->skvi', rotation_all, body_vertices)
-        dvertices = dp[..., None, :, :] + np.einsum('skijp,vj->skvip', drotation_all, body_vertices)
-        safety, dsafety = [], []
-        if self.corridor_halfspaces is not None:
+        lateral_gap = tips[..., 1, 1] - tips[..., 0, 1]
+        gap = np.abs(lateral_gap)
+        gap_slope = np.sign(lateral_gap)*(slopes[..., 1, 1]-slopes[..., 0, 1])
+        dgap = gap_slope[..., None]*dd
+
+        safety = []
+        has_corridor = self.corridor_halfspaces is not None and self.corridor_halfspaces.size > 0
+        has_obstacles = self.obstacle_vertices is not None and len(self.obstacle_vertices) > 0
+        if has_corridor or has_obstacles:
+            rotation_all = np.stack((xb, yb, zb), axis=-1)
+            drotation_all = np.stack((dxb, dyb, dzb), axis=-2)
+            below, above = np.asarray(self.collision_envelope)
+            body_vertices = (above-below)/2. + SIGNS*(above+below)/2.
+            world_vertices = position[..., None, :] + np.einsum('skij,vj->skvi', rotation_all, body_vertices)
+            dvertices = dp[..., None, :, :] + np.einsum('skijp,vj->skvip', drotation_all, body_vertices)
+        if has_corridor:
             for segment, planes in enumerate(self.corridor_halfspaces):
                 normals, offsets = planes[:, :3], planes[:, 3]
                 projection = np.einsum('kvi,ni->kvn', world_vertices[segment], normals)
@@ -292,9 +350,8 @@ class _Problem:
                 support = projection.max(axis=1)
                 derivative = np.einsum('kvip,ni->kvnp', dvertices[segment], normals)
                 selected = np.take_along_axis(derivative, active[:, None, :, None], axis=1)[:, 0]
-                safety.append((offsets-support).ravel())
-                dsafety.append(-selected.reshape(-1, self.parameter_count))
-        if self.obstacle_vertices is not None and len(self.obstacle_vertices):
+                safety.append(((offsets-support).reshape(1, -1), -selected.reshape(1, -1, self.parameter_count)))
+        if has_obstacles:
             fixed = np.broadcast_to(self.obstacle_axes, rotation_all.shape)
             axes = np.concatenate((fixed, rotation_all), axis=-1)
             daxes = np.concatenate((np.zeros_like(drotation_all), drotation_all), axis=-2)
@@ -315,43 +372,40 @@ class _Problem:
                 gaps = np.concatenate((lo-ohi, olo-hi), axis=-1)
                 dgaps = np.concatenate((dlo-dohi, dolo-dhi), axis=-2)
                 active = gaps.argmax(axis=-1)
-                gap = np.take_along_axis(gaps, active[..., None], axis=-1)[..., 0]
-                dgap_obstacle = np.take_along_axis(dgaps, active[..., None, None], axis=-2)[..., 0, :]
-                safety.append((gap-.005).ravel())
-                dsafety.append(dgap_obstacle.reshape(-1, self.parameter_count))
-        safety = np.concatenate(safety) if safety else np.empty(0)
-        dsafety = np.concatenate(dsafety) if dsafety else np.empty((0, self.parameter_count))
+                separation = np.take_along_axis(gaps, active[..., None], axis=-1)[..., 0]
+                dseparation = np.take_along_axis(dgaps, active[..., None, None], axis=-2)[..., 0, :]
+                safety.append((separation-.005, dseparation))
         if physical_constraints:
             mapping = _velocity_hull_mapping()
-            speed_hull = np.einsum('ki,sid->skd', mapping, coefficients[:2, :, :3])/duration[:2, None, None]
-            dspeed_hull = np.einsum('ki,sidp->skdp', mapping, dc[:2, :, :3, :])/duration[:2, None, None, None]
+            speed_hull = (mapping @ coefficients[:2, :, :3])/duration[:2, None, None]
+            dspeed_hull = (mapping @ dc[:2, :, :3].reshape(2, 6, -1)).reshape(2, -1, 3, self.parameter_count)
+            dspeed_hull /= duration[:2, None, None, None]
             for segment in range(2):
                 dspeed_hull[segment, :, :, 12+segment] -= speed_hull[segment]
             norm = np.linalg.norm(speed_hull, axis=-1)
             dnorm = np.einsum('ski,skip->skp', speed_hull, dspeed_hull)/np.maximum(norm, 1.e-12)[..., None]
-            yaw_hull = np.einsum('ki,si->sk', mapping, coefficients[:, :, 4])/duration[:, None]
-            dyaw_hull = np.einsum('ki,sip->skp', mapping, dc[:, :, 4, :])/duration[:, None, None]
+            yaw_hull = (mapping @ coefficients[:, :, 4:5])[..., 0]/duration[:, None]
+            dyaw_hull = (mapping @ dc[:, :, 4])/duration[:, None, None]
             for segment in range(4):
                 dyaw_hull[segment, :, 12+segment] -= yaw_hull[segment]
-            yaw_margins = np.r_[(self.yaw_rate_limit-yaw_hull).ravel(),
-                                (self.yaw_rate_limit+yaw_hull).ravel()]
-            yaw_derivatives = np.vstack((-dyaw_hull.reshape(-1, self.parameter_count),
-                                          dyaw_hull.reshape(-1, self.parameter_count)))
-            approach_gap = self.kinematics.gap_width(delta[:2])-self.width-self.open_clearance
-            dapproach_gap = self.kinematics.dgap_ddelta(delta[:2])[..., None]*dd[:2]
-            margins = np.concatenate(((height-self.table).ravel(), (thrust-.5).ravel(),
-                                      (self.thrust_limit[:, None]-thrust).ravel(),
-                                      (self.approach_speed_limit-norm).ravel(), approach_gap.ravel(),
-                                      [min(self.kinematics.delta_max-.001, self.finish[3])-delta[2, -1],
-                                       velocity[2, -1] @ self.axis-self.firm_min_forward_speed,
-                                       delta_dot[2, -1]]))
-            derivatives = np.concatenate((dheight.reshape(-1, self.parameter_count), dthrust.reshape(-1, self.parameter_count),
-                                          -dthrust.reshape(-1, self.parameter_count), -dnorm.reshape(-1, self.parameter_count),
-                                          dapproach_gap.reshape(-1, self.parameter_count), -dd[2, -1][None],
-                                          (self.axis @ dv[2, -1])[None], ddot[2, -1][None]))
-            return np.r_[margins, safety, yaw_margins], np.vstack((derivatives, dsafety, yaw_derivatives))
-        gap = self.kinematics.gap_width(delta)
-        dgap = self.kinematics.dgap_ddelta(delta)[..., None] * dd
+            firm_margins = np.array([
+                min(self.kinematics.delta_max-.001, self.finish[3])-delta[2, -1],
+                velocity[2, -1] @ self.axis-self.firm_min_forward_speed,
+                delta_dot[2, -1],
+            ])
+            firm_derivatives = np.stack((-dd[2, -1], self.axis @ dv[2, -1], ddot[2, -1]))
+            blocks = [
+                ((height-self.table).reshape(4, -1), dheight.reshape(4, -1, self.parameter_count)),
+                (thrust-.5, dthrust),
+                (self.thrust_limit[:, None]-thrust, -dthrust),
+                (self.approach_speed_limit-norm, -dnorm),
+                (gap[:2]-self.width-self.open_clearance, dgap[:2]),
+                (firm_margins[:, None], firm_derivatives[:, None, :]),
+            ]
+            blocks.extend(safety)
+            blocks.extend(((self.yaw_rate_limit-yaw_hull, -dyaw_hull),
+                           (self.yaw_rate_limit+yaw_hull, dyaw_hull)))
+            return _constraint_rows(blocks, condensed)
 
         seg = 2
         z_rate, dz_rate = _unit_rate(zb[seg], dzb[seg], thrust[seg], dthrust[seg], jerk[seg], dj[seg])
@@ -430,8 +484,9 @@ class _Problem:
 
         penalty('yaw_rate_rad_s', np.abs(yaw_rate)-self.yaw_rate_limit,
                 np.sign(yaw_rate)[..., None]*dyaw_rate, 2.e5, slice(None))
-        if len(safety):
-            penalty('coupled_clearance_m', -safety, -dsafety, 3.e9)
+        if safety:
+            clearance, dclearance = _constraint_rows(safety, condensed=False)
+            penalty('coupled_clearance_m', -clearance, -dclearance, 3.e9)
         all_segments = slice(None)
         approach = slice(0, 2)
         clamp = slice(2, 3)
@@ -515,7 +570,7 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
                           lift_height=.28, grip_friction=1.1, grip_stiffness=300.,
                           corridor_halfspaces=None, obstacles=None, collision_envelope=None,
                           yaw_rate_limit=1.5, initial_yaw_rate=0., initial_yaw_acceleration=0.):
-    """Return a sampled reference, with SI-unit residuals for its soft constraints."""
+    """Return a hard-constraint-checked reference and SI-unit soft residuals."""
     started = perf_counter()
     start, velocity, center, size, acceleration = [
         np.asarray(value, dtype=float).reshape(3) for value in
@@ -584,6 +639,7 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
                         local_planes, local_obstacles, frame.T, collision_envelope,
                         yaw_rate_limit, initial_yaw_rate, initial_yaw_acceleration)
     seed = problem.seed
+    evaluator = create_problem(problem, _quadrature, _velocity_hull_mapping)
     # Scaling keeps spatial offsets, spool travel, and log times in comparable units.
     scale = np.r_[np.tile([.15, .04, .04, .035], 3), [.3, .25, .25, .25], [.15]*3]
     guess = np.zeros(19)
@@ -604,7 +660,7 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
         # normalized quintic elimination. Durations are parametrized by exp.
         if np.max(np.abs(params[12:16])) > 4.:
             return 1.e12 * (1. + x @ x), 2.e12*x
-        cost, gradient = problem.evaluate(params)
+        cost, gradient = evaluator.evaluate(params)
         return cost, gradient*scale
 
     if max_iterations is None:
@@ -614,11 +670,10 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
     result = minimize(objective, guess, jac=True, method='L-BFGS-B', bounds=bounds,
                        options=dict(maxiter=max_iterations, ftol=5e-4, gtol=2e-4, maxls=25))
     params = seed + scale*result.x
-    margins, _ = problem.winch_constraints(params)
-    physical_margins, _ = problem.evaluate(params, physical_constraints=True)
-    if min(np.min(margins), np.min(physical_margins)) < -1.e-8:
-        # Cubic soft penalties admit small but real winch overshoots. Refine
-        # the same minimum-jerk trajectory with continuous-time hard bounds.
+    margins, _ = evaluator.winch_constraints(params)
+    physical_margins, _ = evaluator.evaluate(params, physical_constraints=True)
+    if not _hard_feasible(margins, physical_margins):
+        # The soft objective can leave sampled or continuous-time bounds violated.
         reference = result.x.copy()
 
         def constrained_objective(x):
@@ -626,31 +681,44 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
             offset = x-reference
             return cost/100. + offset @ offset, gradient/100. + 2.*offset
 
-        @lru_cache(maxsize=1)
-        def constraint_values(key):
-            params = seed + scale*np.asarray(key)
-            winch, dwinch = problem.winch_constraints(params)
-            physical, dphysical = problem.evaluate(params, physical_constraints=True)
-            return np.r_[winch, physical], np.vstack((dwinch, dphysical))*scale
+        hard_bounds = [(None, None)]*12 + [
+            ((-4.-seed[i])/scale[i], (4.-seed[i])/scale[i]) for i in range(12, 16)
+        ] + bounds[16:]
 
-        def constraints(x):
-            return constraint_values(tuple(x))[0]
+        def solve_hard_constraints(condensed):
+            @lru_cache(maxsize=1)
+            def constraint_values(key):
+                candidate = seed + scale*np.asarray(key)
+                winch, dwinch = evaluator.winch_constraints(candidate, condition_start=True)
+                physical, dphysical = evaluator.evaluate(candidate, physical_constraints=True, condensed=condensed)
+                return np.r_[winch, physical], np.vstack((dwinch, dphysical))*scale
 
-        def constraint_jacobian(x):
-            return constraint_values(tuple(x))[1]
+            def constraints(x):
+                return constraint_values(tuple(x))[0]
 
-        result = minimize(constrained_objective, result.x, jac=True, method='SLSQP',
-                          bounds=[(None, None)]*12 + [((-4.-seed[i])/scale[i], (4.-seed[i])/scale[i])
-                                                     for i in range(12, 16)] + bounds[16:],
-                          constraints=[dict(type='ineq', fun=constraints, jac=constraint_jacobian)],
-                          options=dict(maxiter=max(80, max_iterations), ftol=1.e-9))
-        params = seed + scale*result.x
-    _, _, report = problem.evaluate(params, violations=True)
-    margins, _ = problem.winch_constraints(params)
+            def constraint_jacobian(x):
+                return constraint_values(tuple(x))[1]
+
+            return minimize(constrained_objective, reference, jac=True, method='SLSQP', bounds=hard_bounds,
+                            constraints=[dict(type='ineq', fun=constraints, jac=constraint_jacobian)],
+                            options=dict(maxiter=max(80, max_iterations), ftol=1.e-9))
+
+        for condensed in (True, False):
+            result = solve_hard_constraints(condensed)
+            params = seed + scale*result.x
+            # Certify the actual extrema and every original physical row.
+            margins, _ = evaluator.winch_constraints(params)
+            physical_margins, _ = evaluator.evaluate(params, physical_constraints=True)
+            if _hard_feasible(margins, physical_margins) and (result.success or not condensed):
+                break
+        else:
+            raise ValueError('Could not certify the optimized pickup hard constraints '
+                             f'(winch margin {margins.min():.3g}, physical margin {physical_margins.min():.3g})')
+    _, _, report = evaluator.evaluate(params, violations=True)
     report['winch_travel_m'] = max(0., -float(np.min(margins.reshape(4, 4)[:, :2])))
     report['winch_speed_m_s'] = max(0., -float(np.min(margins.reshape(4, 4)[:, 2:])))
-    durations = np.exp(params[12:16])
-    coefficients = problem.coefficients(params)
+    durations, coefficients, _ = evaluator._trajectory_data(params)
+    coefficients = coefficients.copy()
     coefficients[:, 0, 4] += box_yaw
     coefficients[:, :, :3] = coefficients[:, :, :3] @ frame.T
     coefficients[:, 0, :3] += origin

@@ -97,3 +97,14 @@ class MinimumJerk:
         duration = self.durations[segment]
         u = (time-self.knots[segment])/duration
         return _sample(self.coefficients[segment], u, duration)
+
+    def sample_many(self, times):
+        """Return position, velocity and acceleration for an array of times."""
+        times = np.clip(np.asarray(times, dtype=float), 0., self.knots[-1])
+        segments = np.searchsorted(self.knots[1:], times, side='right')
+        segments = np.minimum(segments, len(self.durations)-1)
+        duration = self.durations[segments]
+        u = (times-self.knots[segments])/duration
+        coefficients = self.coefficients[segments]
+        return tuple((_basis(u, order)[..., None, :] @ coefficients)[..., 0, :]
+                     / duration[..., None]**order for order in range(3))

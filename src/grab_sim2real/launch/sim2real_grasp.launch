@@ -53,7 +53,12 @@
 
   <!-- 4) Closed-loop 5D MINCO grasp planner (publishes /position_command_horizon + /position_command + /grab_sim2real/actuator_cmd) -->
   <node pkg="grab_sim2real" type="grasp_planner_node.py" name="grasp_planner_node" output="screen">
+    <!-- Small matrices are faster on Orin without a multithreaded BLAS team. -->
+    <env name="OPENBLAS_NUM_THREADS" value="1" />
+    <env name="OMP_NUM_THREADS" value="1" />
+    <env name="MKL_NUM_THREADS" value="1" />
     <rosparam file="$(arg config_file)" command="load" />
+    <param name="hover_altitude" value="$(arg hover_altitude)" />
     <param name="position_command_topic" value="/position_command" />
     <param name="position_horizon_topic" value="/position_command_horizon" />
   </node>

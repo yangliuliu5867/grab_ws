@@ -460,19 +460,18 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
             step = .001
             count = int(np.ceil(flight.knots[-1]/step))
             step = flight.knots[-1]/count
-            safe = True
             heading = rotz(yaw)[:, 0]
-            for t in np.linspace(0., flight.knots[-1], count+1):
-                p, _, a = flight(t)
-                zb = a + [0., 0., gravity]
-                zb /= np.linalg.norm(zb)
-                yb = np.cross(zb, heading)
-                yb /= np.linalg.norm(yb)
-                row = np.array([np.cross(yb, zb)[2], yb[2], zb[2]])
-                if np.min(p[2]+kin.tip_positions_body(winch(t)[0][0]) @ row) < table_height+.008+height_rate*step/2.:
-                    safe = False
-                    break
-            if safe:
+            times_grid = np.linspace(0., flight.knots[-1], count+1)
+            body_position, _, body_acceleration = flight.sample_many(times_grid)
+            zb = body_acceleration + [0., 0., gravity]
+            zb /= np.linalg.norm(zb, axis=-1, keepdims=True)
+            yb = np.cross(zb, heading)
+            yb /= np.linalg.norm(yb, axis=-1, keepdims=True)
+            row = np.stack((np.cross(yb, zb)[:, 2], yb[:, 2], zb[:, 2]), axis=-1)
+            travel, _, _ = winch.sample_many(times_grid)
+            tips = kin.tip_positions_body(travel[:, 0])
+            heights = body_position[:, 2, None] + (tips @ row[..., None])[..., 0]
+            if np.all(heights >= table_height+.008+height_rate*step/2.):
                 transfer, transfer_corridors, transfer_winch = flight, cells, winch
                 loaded_start, mode = pickup.firm_time, 'joint'
                 break

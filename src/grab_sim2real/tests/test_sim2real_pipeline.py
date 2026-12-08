@@ -5,11 +5,13 @@ import os
 import py_compile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import yaml
 
+from grab_sim2real import _minco_cpp, joint_optimizer
 from grab_sim2real.actuator_interface import ActuatorConfig
 from grab_sim2real.ctbr_residual import RATE_LIMIT
 from grab_sim2real.m2006_grasp_detector import (
@@ -18,6 +20,7 @@ from grab_sim2real.m2006_grasp_detector import (
     SpoolMapper,
     SpoolMappingConfig,
 )
+from grab_sim2real.minco import MinimumJerk
 from grab_sim2real.ros_bridge_core import (
     HORIZON_DT,
     HORIZON_POINTS,
@@ -28,6 +31,7 @@ from grab_sim2real.ros_bridge_core import (
     ResidualBridgeConfig,
     ResidualBridgeRuntime,
 )
+from grab_sim2real.se3_envelope import curve_separation
 from grab_sim2real.thrust_residual import THRUST_LIMIT
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +41,159 @@ FSM_LAUNCH_DIR = SRC_ROOT / 'fsm_ctrl' / 'fsm_ctrl' / 'launch'
 SWARM_LAUNCH = FSM_LAUNCH_DIR / 'swarm.launch'
 ESTIMATOR_LAUNCH = FSM_LAUNCH_DIR / 'px4_estimator.launch'
 LOCALIZATION_LAUNCH = SRC_ROOT / 'real_flight_bringup' / 'launch' / 'localization.launch'
+
+
+def test_minimum_jerk_batch_matches_scalar_at_and_between_knots():
+    spline = MinimumJerk([[0., 0.], [1., 2.], [1.3, -.5]], [.65, 1.2],
+                         start_velocity=[.1, -.2], end_acceleration=[.3, -.1])
+    times = np.array([2., -.2, .65, .1, .99, spline.knots[-1], 0.])
+    expected = tuple(np.stack(values) for values in zip(*(spline(t) for t in times)))
+    for actual, scalar in zip(spline.sample_many(times), expected):
+        np.testing.assert_allclose(actual, scalar, atol=1.e-12)
+    assert all(values.shape == (0, 2) for values in spline.sample_many([]))
+
+
+@pytest.mark.parametrize('boxes', [(), np.empty((0, 2, 3))])
+def test_empty_box_curve_separation_does_not_sample_plan(boxes):
+    assert curve_separation(object(), boxes) == np.inf
+
+
+@pytest.mark.parametrize(('q', 'minimum_at'), [
+    ([.12, -.8, 1.], .4),
+    ([.12, .2, -.4], 1.),
+    ([.12, .2, .4], 0.),
+])
+def test_stationary_open_winch_constraint_uses_quadratic_minimum(q, minimum_at, monkeypatch):
+    problem = joint_optimizer._Problem.__new__(joint_optimizer._Problem)
+    problem.start = np.zeros(5)
+    problem.start_derivatives = np.zeros((2, 5))
+    problem.finish = np.zeros(5)
+    problem.finish_derivatives = np.zeros((2, 5))
+    problem.kinematics = SimpleNamespace(delta_max=1., v_max=1.)
+    coefficients = np.zeros((4, 6, 5))
+    coefficients[0, 3:, 3] = q
+    jacobian = np.zeros((4, 6, 5, 19))
+    jacobian[0, 3:, 3, :3] = np.eye(3)
+    monkeypatch.setattr(problem, '_trajectory_data', lambda _: (np.ones(4), coefficients, jacobian))
+
+    params = np.zeros(19)
+    original, original_jacobian = problem.winch_constraints(params)
+    conditioned, conditioned_jacobian = problem.winch_constraints(params, condition_start=True)
+    basis = np.array([1., minimum_at, minimum_at**2])
+    assert conditioned[0] == pytest.approx(basis @ q)
+    np.testing.assert_allclose(conditioned_jacobian[0, :3], basis)
+    np.testing.assert_array_equal(conditioned[1:], original[1:])
+    np.testing.assert_array_equal(conditioned_jacobian[1:], original_jacobian[1:])
+
+    for boundary in (problem.start[3:], problem.start_derivatives[0, 3:],
+                     problem.start_derivatives[1, 3:]):
+        boundary[0] = .01
+        original, original_jacobian = problem.winch_constraints(params)
+        conditioned, conditioned_jacobian = problem.winch_constraints(params, condition_start=True)
+        np.testing.assert_array_equal(conditioned, original)
+        np.testing.assert_array_equal(conditioned_jacobian, original_jacobian)
+        boundary[0] = 0.
+
+
+@pytest.mark.parametrize(('full_row_succeeds', 'coupled', 'expected_rows'), [
+    (True, False, [43, 2165]),
+    (True, True, [51, 2941]),
+    (False, False, [43, 2165]),
+])
+def test_joint_optimizer_checks_original_margins_after_slsqp(monkeypatch, full_row_succeeds, coupled, expected_rows):
+    monkeypatch.setenv('GRAB_MINCO_BACKEND', 'python')
+    real_minimize = joint_optimizer.minimize
+    real_evaluate = joint_optimizer._Problem.evaluate
+    row_counts = []
+    original_margins = []
+
+    def minimize(fun, x, **kwargs):
+        if kwargs['method'] == 'SLSQP':
+            constraints = kwargs['constraints'][0]
+            count = len(constraints['fun'](x))
+            row_counts.append(count)
+            assert constraints['jac'](x).shape == (count, len(x))
+            if len(row_counts) == 1 or not full_row_succeeds:
+                # Claim convergence at the infeasible Stage-1 point.
+                return SimpleNamespace(x=x.copy(), success=True)
+        return real_minimize(fun, x, **kwargs)
+
+    def evaluate(problem, params, **kwargs):
+        result = real_evaluate(problem, params, **kwargs)
+        if kwargs.get('physical_constraints') and not kwargs.get('condensed'):
+            original_margins.append((problem.winch_constraints(params)[0], result[0]))
+        return result
+
+    monkeypatch.setattr(joint_optimizer, 'minimize', minimize)
+    monkeypatch.setattr(joint_optimizer._Problem, 'evaluate', evaluate)
+
+    def solve():
+        kinematics = joint_optimizer.default_kinematics().with_overrides(v_max_m_s=.1768)
+        corridor = np.tile([1., 0., 0., 8.], (4, 1, 1)) if coupled else None
+        obstacles = [[[5., 2., .3], [6., 3., 2.]]] if coupled else None
+        return joint_optimizer.optimize_joint_grasp(
+            [0., 0., 1.2], [0., 0., 0.], [1.5, 0., .8], 0.,
+            initial_yaw=0., kinematics=kinematics, grasp_speed=.4, entry_gap_margin=.03,
+            payload_mass=.30, approach_speed_limit=1.2, yaw_rate_limit=1.2,
+            firm_min_forward_speed=.26, lift_forward=.25+.35*.26,
+            corridor_halfspaces=corridor, obstacles=obstacles)
+
+    if full_row_succeeds:
+        assert solve().converged
+        assert all(np.all(margins >= -1.e-8) for margins in original_margins[-1])
+    else:
+        with pytest.raises(ValueError, match='Could not certify the optimized pickup hard constraints'):
+            solve()
+        assert any(np.any(margins < -1.e-8) for margins in original_margins[-1])
+    assert row_counts == expected_rows
+
+
+@pytest.mark.parametrize('coupled', [False, True])
+def test_native_minco_matches_python_reference(monkeypatch, coupled):
+    if _minco_cpp._load_library() is None:
+        pytest.skip('Optional MINCO shared library is not built')
+    monkeypatch.delenv('GRAB_MINCO_BACKEND', raising=False)
+    yaw = .26 if coupled else 0.
+    center = np.array([0., 0., .8])
+    corridor = np.tile([[1., .1, .2, .8], [0., 0., -1., .1]], (4, 1, 1)) if coupled else None
+    vertices = np.array([[[.3, -.1, .9], [.55, .18, 1.15]]]) if coupled else None
+    if coupled:
+        vertices = vertices[:, :1] + (joint_optimizer.SIGNS[None]+1.)/2.*(vertices[:, 1:]-vertices[:, :1])
+        vertices = vertices @ joint_optimizer.rotz(.14)
+    problem = joint_optimizer._Problem(
+        np.array([-1.5, .12 if coupled else 0., 1.2]), np.zeros(3), np.zeros(3),
+        center, yaw, np.full(3, .04), 0., .4, .30, 1.875, .01 if coupled else 0., 0.,
+        -.37 if coupled else 0., joint_optimizer.default_kinematics().with_overrides(v_max_m_s=.1768),
+        12, 9.8015, entry_gap_margin=.03, approach_speed_limit=1.2, yaw_rate_limit=1.2,
+        firm_min_forward_speed=.26, lift_forward=.341, corridor_halfspaces=corridor,
+        obstacle_vertices=vertices, obstacle_axes=joint_optimizer.rotz(.14).T,
+        initial_yaw_rate=.06 if coupled else 0.)
+    native = _minco_cpp.create_problem(problem, joint_optimizer._quadrature, joint_optimizer._velocity_hull_mapping)
+    assert native is not problem
+
+    perturbed = problem.seed.copy()
+    perturbed[[0, 3, 7, 10, 13, 14]] += [.012, .004, -.003, .008, .04, -.02]
+    if coupled:
+        perturbed[16] += .05
+
+    def compare(native_result, python_result):
+        for actual, expected in zip(native_result, python_result):
+            np.testing.assert_allclose(actual, expected, atol=1.e-10, rtol=1.e-10)
+
+    for params in (problem.seed, perturbed):
+        compare(native._trajectory_data(params), problem._trajectory_data(params))
+        compare(native.evaluate(params), problem.evaluate(params))
+        for conditioned in (False, True):
+            compare(native.winch_constraints(params, condition_start=conditioned),
+                    problem.winch_constraints(params, condition_start=conditioned))
+        for condensed in (False, True):
+            compare(native.evaluate(params, physical_constraints=True, condensed=condensed),
+                    problem.evaluate(params, physical_constraints=True, condensed=condensed))
+        *native_report, native_residuals = native.evaluate(params, violations=True)
+        *python_report, python_residuals = problem.evaluate(params, violations=True)
+        compare(native_report, python_report)
+        assert native_residuals.keys() == python_residuals.keys()
+        compare([native_residuals[key] for key in python_residuals], python_residuals.values())
 
 
 def test_5d_minco_planner_runtime_horizon_and_calibration_gate():

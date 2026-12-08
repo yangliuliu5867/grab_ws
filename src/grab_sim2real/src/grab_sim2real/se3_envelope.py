@@ -44,5 +44,8 @@ def separation(position, rotation, boxes, envelope=BARE_ENVELOPE):
 
 
 def curve_separation(plan, boxes, envelope=BARE_ENVELOPE, samples=401):
+    boxes = np.asarray(boxes, dtype=float).reshape(-1, 2, 3)
+    if not len(boxes):
+        return np.inf
     return min(separation(p, flat_rotation(a, yaw), boxes, envelope)
                for p, _, a, yaw, _ in (plan.sample(t) for t in np.linspace(0., plan.end_time, samples)))
