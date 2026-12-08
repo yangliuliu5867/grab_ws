@@ -2,7 +2,6 @@
 #define _PX4_ESTIMATOR_HPP_
 
 #include <cmath>
-#include <string>
 #include <vector>
 
 #include <eigen3/Eigen/Dense>
@@ -19,7 +18,6 @@ static Eigen::Vector3d euler_fcu = Eigen::Vector3d::Zero();
 static ros::Time fcu_pose_stamp;
 static bool has_fcu_pose = false;
 
-static std::string localization_source = "lidar";
 static double lidar_to_body_pitch_deg = 0.0;
 static Eigen::Vector3d mocap_marker_to_body_xyz = Eigen::Vector3d::Zero();
 static Eigen::Quaterniond mocap_marker_to_body_quat = Eigen::Quaterniond::Identity();

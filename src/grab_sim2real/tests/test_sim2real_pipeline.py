@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import py_compile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -30,6 +31,12 @@ from grab_sim2real.ros_bridge_core import (
 from grab_sim2real.thrust_residual import THRUST_LIMIT
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = PKG_ROOT.parent
+SIM2REAL_LAUNCH = PKG_ROOT / 'launch' / 'sim2real_grasp.launch'
+FSM_LAUNCH_DIR = SRC_ROOT / 'fsm_ctrl' / 'fsm_ctrl' / 'launch'
+SWARM_LAUNCH = FSM_LAUNCH_DIR / 'swarm.launch'
+ESTIMATOR_LAUNCH = FSM_LAUNCH_DIR / 'px4_estimator.launch'
+LOCALIZATION_LAUNCH = SRC_ROOT / 'real_flight_bringup' / 'launch' / 'localization.launch'
 
 
 def test_5d_minco_planner_runtime_horizon_and_calibration_gate():
@@ -323,14 +330,22 @@ def test_ros1_configs_launch_and_python38_compatibility():
     cfg = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_grasp.yaml').read_text())
     assert cfg['vehicle_mass_kg'] == 1.875
     assert cfg['hover_thrust'] == 0.47
-    assert cfg['localization_source'] == 'mocap'
+    assert 'localization_source' not in cfg
+    assert len(cfg['estimator']['mocap_marker_to_body_xyz']) == 3
     assert cfg['mocap']['auto_align_on_startup'] is False
     assert cfg['actuator']['calibrated'] is True
     assert len(cfg['actuator']['current_grasp']['empty_baseline_deg_knots']) == 5
     assert cfg['enable_residual'] is False
 
-    tree = ET.parse(PKG_ROOT / 'launch' / 'sim2real_grasp.launch')
-    all_nodes = [elem.attrib.get('type') for elem in tree.getroot().iter('node')]
+    launches = {path: ET.parse(path).getroot() for path in SRC_ROOT.rglob('*.launch')}
+    assert all(root.tag == 'launch' for root in launches.values())
+    for path in (SIM2REAL_LAUNCH, SWARM_LAUNCH, ESTIMATOR_LAUNCH, LOCALIZATION_LAUNCH):
+        assert launches[path].find("arg[@name='pose_source']").get('default') == '0'
+        assert launches[path].find("arg[@name='localization_source']").get('default') == ''
+    sim2real = launches[SIM2REAL_LAUNCH]
+    assert sim2real.find("arg[@name='use_mocap_target']").get('default') == 'auto'
+    assert launches[SWARM_LAUNCH].find("arg[@name='start_estimator']").get('default') == 'false'
+    all_nodes = [elem.attrib.get('type') for elem in sim2real.iter('node')]
     assert 'mocap_target_bridge.py' in all_nodes
     assert 'm2006_actuator_node.py' in all_nodes
     assert 'grasp_planner_node.py' in all_nodes
@@ -351,6 +366,47 @@ def test_ros1_configs_launch_and_python38_compatibility():
         # Every file using `X | Y` type annotations MUST declare `from __future__ import annotations` for ROS1 Python 3.8
         if '| None' in source and not has_future_ann:
             raise AssertionError(f'{path.name} uses PEP 604 union annotations without future annotations import')
+
+
+def test_roslaunch_pose_source_routing(monkeypatch):
+    roslaunch = pytest.importorskip('roslaunch')
+    package_path = os.environ.get('ROS_PACKAGE_PATH')
+    monkeypatch.setenv('ROS_PACKAGE_PATH', os.pathsep.join(filter(None, (str(SRC_ROOT), package_path))))
+    estimator_config = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_grasp.yaml').read_text())['estimator']
+
+    def load(path, *args):
+        config = roslaunch.config.ROSLaunchConfig()
+        roslaunch.xmlloader.XmlLoader().load(str(path), config, argv=list(args), verbose=False)
+        return {node.name: node for node in config.nodes}, {key: param.value for key, param in config.params.items()}
+
+    for args, source, alignment in (
+        ((), '0', False),
+        (('pose_source:=1',), '1', None),
+        (('pose_source:=1', 'use_mocap_target:=true'), '1', True),
+        (('use_mocap_target:=false',), '0', None),
+        (('pose_source:=1', 'localization_source:=mocap'), 'mocap', False),
+        (('localization_source:=lidar', 'use_mocap_target:=true'), 'lidar', True),
+    ):
+        nodes, params = load(SIM2REAL_LAUNCH, *args)
+        assert params['/px4_estimator/pose_source'] == source
+        assert params['/px4_estimator/estimator/mocap_to_world_xyz'] == estimator_config['mocap_to_world_xyz']
+        assert ('mocap_target_bridge' in nodes) is (alignment is not None)
+        if alignment is not None:
+            assert params['/mocap_target_bridge/auto_align_on_startup'] is alignment
+
+    nodes, params = load(SIM2REAL_LAUNCH, 'enable_residual:=true')
+    assert params['/ctbr_residual_node/enable_residual_override'] is True
+    nodes, params = load(SWARM_LAUNCH)
+    assert 'px4_estimator' not in nodes
+    assert params['/swarm_user_cmd/pose_source'] == '0'
+    nodes, params = load(SWARM_LAUNCH, 'pose_source:=1', 'start_estimator:=true')
+    assert len(nodes) == 2
+    assert params['/swarm_user_cmd/pose_source'] == params['/px4_estimator/pose_source'] == '1'
+    assert dict(nodes['px4_estimator'].remap_args)['~lidar_odom'] == '/aft_mapped_to_init'
+    for path in (SWARM_LAUNCH, LOCALIZATION_LAUNCH, ESTIMATOR_LAUNCH):
+        nodes, params = load(path, 'localization_source:=lidar')
+        node = 'swarm_user_cmd' if path == SWARM_LAUNCH else 'px4_estimator'
+        assert params[f'/{node}/pose_source'] == 'lidar'
 
 
 def test_mocap_target_tracker_batch_alignment_velocity_and_reacquire():

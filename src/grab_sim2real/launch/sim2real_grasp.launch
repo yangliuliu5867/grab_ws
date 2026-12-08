@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <launch>
-  <arg name="localization_source" default="mocap" />
+  <!-- 实机常用开关：直接修改下面的 default，再重新启动 launch。
+       pose_source：0 = 动捕 VRPN，1 = 雷达 Point-LIO MID360。
+       use_mocap_target：auto 随飞机定位源，true 强制开启目标动捕，false 关闭。
+       雷达模式先调 NMPC 时用 auto；雷达飞机 + 动捕目标用 true，自动启动对齐。
+       若同时启动 swarm.launch，请把两边的 pose_source 设为相同值。 -->
+  <arg name="pose_source" default="0" />
+  <arg name="use_mocap_target" default="auto" />
   <arg name="enable_nmpc" default="true" />
   <arg name="enable_residual" default="false" />
   <arg name="enable_actuator" default="true" />
-  <arg name="use_mocap_target" default="true" />
+
+  <!-- 兼容旧命令行参数，显式设置时优先。 -->
+  <arg name="localization_source" default="" />
+  <arg name="selected_pose_source"
+       value="$(eval arg('localization_source') if arg('localization_source') != '' else arg('pose_source'))" />
   <arg name="mocap_target_topic" default="/vrpn_client_node/target_box/pose" />
   <arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose" />
   <arg name="hover_altitude" default="1.20" />
@@ -17,7 +27,7 @@
 
   <!-- 1) Drone external localization -> PX4 /mavros/vision_pose/pose ('mocap' by default, 'lidar' optional) -->
   <include file="$(find real_flight_bringup)/launch/localization.launch">
-    <arg name="localization_source" value="$(arg localization_source)" />
+    <arg name="pose_source" value="$(arg selected_pose_source)" />
     <arg name="mocap_vehicle_topic" value="$(arg mocap_vehicle_topic)" />
     <arg name="lidar_odom_topic" value="$(arg lidar_odom_topic)" />
     <arg name="lidar_to_body_pitch_deg" value="$(arg lidar_to_body_pitch_deg)" />
@@ -25,13 +35,14 @@
   </include>
 
   <!-- 2) Motion capture target bridge (publishes /grab_sim2real/target_pose & /grab_sim2real/target_twist) -->
-  <node if="$(arg use_mocap_target)" pkg="grab_sim2real" type="mocap_target_bridge.py"
+  <node if="$(eval arg('use_mocap_target') is true or (arg('use_mocap_target') == 'auto' and str(arg('selected_pose_source')) in ['0', 'mocap']))"
+        pkg="grab_sim2real" type="mocap_target_bridge.py"
         name="mocap_target_bridge" output="screen">
     <rosparam file="$(arg config_file)" command="load" />
     <param name="mocap_target_topic" value="$(arg mocap_target_topic)" />
     <param name="mocap_vehicle_topic" value="$(arg mocap_vehicle_topic)" />
     <!-- Only auto-align when drone uses drifted/unaligned LiDAR frame; dual-mocap shares one VRPN frame -->
-    <param name="auto_align_on_startup" value="$(eval arg('localization_source') != 'mocap')" />
+    <param name="auto_align_on_startup" value="$(eval str(arg('selected_pose_source')) in ['1', 'lidar'])" />
   </node>
 
   <!-- 3) DJI M2006 + C610 SocketCAN driver & 4-criterion current grasp detector -->
@@ -58,7 +69,7 @@
   <group if="$(eval arg('enable_nmpc') and arg('enable_residual'))">
     <node pkg="grab_sim2real" type="ctbr_residual_node.py" name="ctbr_residual_node" output="screen">
       <rosparam file="$(arg config_file)" command="load" />
-      <param name="enable_residual" value="true" />
+      <param name="enable_residual_override" value="true" />
       <param name="input_attitude_topic" value="/fsm_ctrl/attitude_raw" />
       <param name="output_attitude_topic" value="/mavros/setpoint_raw/attitude" />
     </node>

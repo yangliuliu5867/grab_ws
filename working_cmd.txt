@@ -7,32 +7,37 @@ cd ~/grab_ws
 catkin_make -DCMAKE_BUILD_TYPE=Release
 source devel/setup.bash
 
+# 定位切换：直接编辑下面两个文件顶部的 <arg name="pose_source" default="0" />，两处保持一致。
+#   src/grab_sim2real/launch/sim2real_grasp.launch
+#   src/fsm_ctrl/fsm_ctrl/launch/swarm.launch
+# 主 launch 切换送给 PX4 的定位源，swarm.launch 默认仅切换监控界面的原始位姿显示。
+# 0 = 动捕 VRPN。默认同时启动目标动捕桥，不做启动对齐。
+# 1 = 雷达 Point-LIO MID360。默认关闭目标动捕桥，适合先调 NMPC。请先启动 Point-LIO。
+# 飞机用雷达、目标用动捕时，在 sim2real_grasp.launch 将 use_mocap_target 的 default 改成 true，自动对齐。
+# 命令行也可传 pose_source:=0 或 pose_source:=1。旧参数 localization_source:=mocap 或 localization_source:=lidar 显式设置时优先。
+
 # 1) 初始化 SocketCAN (大疆 C610 电调 1Mbps)
 sudo ip link set can0 down
 sudo ip link set can0 type can bitrate 1000000
 sudo ip link set can0 up
 
-# 2) 启动 VRPN 动捕客户端 (替换现场动捕主机 IP，确保同时发布飞机与目标物 PoseStamped)
+# 2) 使用动捕时启动 VRPN 客户端 (替换现场动捕主机 IP，确保发布所需的 PoseStamped)
 roslaunch vrpn_client_ros sample.launch server:=192.168.1.100
 
 # 3) 启动 MAVROS 连接 PX4 飞控
 roslaunch mavros px4.launch fcu_url:=/dev/ttyACM0:921600
 
-# 4) 启动实机双动捕抓取主链路 (默认纯 NMPC+NDOB；验证稳定后可加 enable_residual:=true 切换 NMPC+PPO)
+# 4) 启动实机抓取主链路 (默认纯 NMPC+NDOB，验证稳定后可加 enable_residual:=true 切换 NMPC+PPO)
 cd ~/grab_ws && source devel/setup.bash
-roslaunch grab_sim2real sim2real_grasp.launch \
-  localization_source:=mocap \
-  mocap_vehicle_topic:=/vrpn_client_node/drone/pose \
-  mocap_target_topic:=/vrpn_client_node/target_box/pose \
-  enable_residual:=false
+roslaunch grab_sim2real sim2real_grasp.launch
 
 # 5) 地面未解锁且空爪无物体时：一键自动消除张拉整体零点漂移（自动闭合到1.82A终点锚定670.7° -> 主动退回真0.0°并锁零！）
 rosservice call /grab_sim2real/home_actuator
 # （备选：若你已手动将爪子完全拉开到真零点，也可直接清零：rosservice call /grab_sim2real/zero_actuator）
 
-# 6) 启动状态监控与 FSM 键盘指令终端 (检查动捕飞机、PX4 Local、动捕目标物、M2006 状态均正常)
+# 6) 启动状态监控与 FSM 键盘指令终端 (核对标题栏定位源、原始位姿、PX4 Local 和抓取所需状态)
 cd ~/grab_ws && source devel/setup.bash
-roslaunch fsm_ctrl swarm.launch localization_source:=mocap
+roslaunch fsm_ctrl swarm.launch
 
 # 7) 录包 (务必录下全链路关键话题)
 rosbag record -O grasp_exp \

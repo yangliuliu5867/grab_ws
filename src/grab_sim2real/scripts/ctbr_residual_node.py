@@ -30,7 +30,7 @@ class CtbrResidualNode:
             max_throttle=float(rospy.get_param('~max_throttle', 0.90)),
             rate_limit_rad_s=tuple(rospy.get_param('~rate_limit_rad_s', [-3.14, 3.14])),
             obs_timeout_s=float(rospy.get_param('~obs_timeout_s', 0.15)),
-            enabled=bool(rospy.get_param('~enable_residual', False)),
+            enabled=bool(rospy.get_param('~enable_residual_override', rospy.get_param('~enable_residual', False))),
         )
         self.runtime = ResidualBridgeRuntime(cfg)
 

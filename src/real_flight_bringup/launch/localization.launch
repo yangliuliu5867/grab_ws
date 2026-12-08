@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <launch>
-  <arg name="localization_source" default="mocap" />
+  <!-- 0 = 动捕 VRPN，1 = 雷达 Point-LIO MID360。 -->
+  <arg name="pose_source" default="0" />
+  <arg name="localization_source" default="" />
   <arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose" />
   <arg name="lidar_odom_topic" default="/aft_mapped_to_init" />
   <arg name="selected_odom_topic" default="/visual_slam/odom" />
@@ -11,6 +13,7 @@
 
   <!-- Exclusive external localization source for PX4 EKF2 (mocap by default, lidar optional). -->
   <include file="$(find fsm_ctrl)/launch/px4_estimator.launch">
+    <arg name="pose_source" value="$(arg pose_source)" />
     <arg name="localization_source" value="$(arg localization_source)" />
     <arg name="mocap_vehicle_topic" value="$(arg mocap_vehicle_topic)" />
     <arg name="lidar_odom_topic" value="$(arg lidar_odom_topic)" />

@@ -1,7 +1,9 @@
 <?xml version="1.0"?>
 
 <launch>
-	<arg name="localization_source" default="mocap"/>
+	<!-- 0 = 动捕 VRPN，1 = 雷达 Point-LIO MID360。 -->
+	<arg name="pose_source" default="0"/>
+	<arg name="localization_source" default=""/>
 	<arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose"/>
 	<arg name="lidar_odom_topic" default="/aft_mapped_to_init"/>
 	<arg name="selected_odom_topic" default="/visual_slam/odom"/>
@@ -11,8 +13,9 @@
 
 	<node pkg="fsm_ctrl" type="px4_estimator" name="px4_estimator" output="screen">
 		<rosparam if="$(eval arg('config_file') != '')" file="$(arg config_file)" command="load"/>
-		<param name="localization_source" value="$(arg localization_source)" type="string"/>
-		<!-- MID360 pitch compensation is only applied when localization_source == 'lidar'. -->
+		<param name="pose_source" type="string"
+		       value="$(eval arg('localization_source') if arg('localization_source') != '' else arg('pose_source'))"/>
+		<!-- MID360 pitch compensation is only applied when pose_source selects LiDAR. -->
 		<param name="lidar_to_body_pitch_deg" value="$(arg lidar_to_body_pitch_deg)" type="double"/>
 		<param name="pose_timeout_s" value="$(arg pose_timeout_s)" type="double"/>
 

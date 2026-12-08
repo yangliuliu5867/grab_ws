@@ -2,6 +2,7 @@
  * Jiangyin-compatible terminal UI for localization display and FSM commands.
  */
 #include <fsm_ctrl/swarm_user_cmd.hpp>
+#include <fsm_ctrl/pose_source.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -198,7 +199,12 @@ int main(int argc, char **argv)
     ros::NodeHandle nh;
     ros::NodeHandle pnh("~");
 
-    std::string localization_source = "mocap";
+    PoseSource pose_source;
+    if (!ReadPoseSource(pnh, pose_source))
+    {
+        return 1;
+    }
+    const bool show_mocap = pose_source == PoseSource::Mocap;
     std::string local_pose_topic = "/mavros/local_position/pose";
     std::string vision_pose_topic = "/mavros/vision_pose/pose";
     std::string mocap_vehicle_topic = "/vrpn_client_node/drone/pose";
@@ -209,7 +215,6 @@ int main(int argc, char **argv)
     std::string udp_ip = "127.0.0.1";
     int udp_port = 12001;
     double display_rate = 5.0;
-    pnh.param("localization_source", localization_source, localization_source);
     pnh.param("local_pose_topic", local_pose_topic, local_pose_topic);
     pnh.param("vision_pose_topic", vision_pose_topic, vision_pose_topic);
     pnh.param("mocap_vehicle_topic", mocap_vehicle_topic, mocap_vehicle_topic);
@@ -223,15 +228,16 @@ int main(int argc, char **argv)
 
     const ros::Subscriber local_sub = nh.subscribe(local_pose_topic, 5, localPoseCallback);
     const ros::Subscriber vision_sub = nh.subscribe(vision_pose_topic, 5, visionPoseCallback);
-    const ros::Subscriber mocap_sub = nh.subscribe(mocap_vehicle_topic, 5, mocapPoseCallback);
+    const ros::Subscriber raw_pose_sub = show_mocap
+        ? nh.subscribe(mocap_vehicle_topic, 5, mocapPoseCallback)
+        : nh.subscribe(lidar_odom_topic, 5, lidarOdomCallback);
     const ros::Subscriber target_sub = nh.subscribe(target_pose_topic, 5, targetPoseCallback);
-    const ros::Subscriber lidar_sub = nh.subscribe(lidar_odom_topic, 5, lidarOdomCallback);
     const ros::Subscriber state_sub = nh.subscribe(state_topic, 5, mavrosStateCallback);
     const ros::Subscriber command_sub = nh.subscribe(fsm_command_topic, 5, fsmCommandCallback);
     const ros::Subscriber phase_sub = nh.subscribe("/grab_sim2real/phase", 5, graspPhaseCallback);
     const ros::Subscriber act_sub = nh.subscribe("/grab_sim2real/actuator_status", 5, actuatorStatusCallback);
     const ros::Subscriber grasp_sub = nh.subscribe("/grab_sim2real/grasp_detected", 5, graspDetectedCallback);
-    (void)local_sub; (void)vision_sub; (void)mocap_sub; (void)target_sub; (void)lidar_sub;
+    (void)local_sub; (void)vision_sub; (void)raw_pose_sub; (void)target_sub;
     (void)state_sub; (void)command_sub; (void)phase_sub; (void)act_sub; (void)grasp_sub;
 
     ros::AsyncSpinner spinner(2);
@@ -262,9 +268,9 @@ int main(int argc, char **argv)
             mocap_ready = has_mocap; target_ready = has_target; state_ready = has_mavros_state;
         }
 
-        const bool show_mocap = (localization_source == "mocap");
         std::cout << "\033[2J\033[H"
-                  << ">>>>>>>>>>>>>>>>>>> 定位与状态机交互 (" << localization_source << ") <<<<<<<<<<<<<<<<<<<<<\n"
+                  << ">>>>>>>>>>>>>>>>>>> 定位与状态机交互 <<<<<<<<<<<<<<<<<<<<<\n"
+                  << "当前定位源: " << (show_mocap ? "0-动捕(MOCAP)" : "1-雷达(LIDAR)") << '\n'
                   << (show_mocap
                       ? poseLine("动捕飞机原始", mocap_ready, mocap_pos, mocap_euler)
                       : poseLine("Point-LIO 原始", aft_ready, aft_pos, aft_euler)) << '\n'

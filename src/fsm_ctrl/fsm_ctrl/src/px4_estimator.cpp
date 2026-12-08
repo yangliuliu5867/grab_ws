@@ -4,6 +4,7 @@
  */
 
 #include <fsm_ctrl/px4_estimator.hpp>
+#include <fsm_ctrl/pose_source.hpp>
 
 namespace
 {
@@ -161,7 +162,11 @@ int main(int argc, char **argv)
     ros::NodeHandle nh;
     ros::NodeHandle pnh("~");
 
-    pnh.param<std::string>("localization_source", localization_source, "lidar");
+    PoseSource pose_source;
+    if (!ReadPoseSource(pnh, pose_source))
+    {
+        return 1;
+    }
     pnh.param("lidar_to_body_pitch_deg", lidar_to_body_pitch_deg, -25.3);
     pnh.param("pose_timeout_s", pose_timeout_s, 0.25);
 
@@ -169,10 +174,22 @@ int main(int argc, char **argv)
     std::vector<double> marker_rpy_deg{0.0, 0.0, 0.0};
     std::vector<double> world_xyz{0.0, 0.0, 0.0};
     double world_yaw_deg = 0.0;
-    pnh.getParam("mocap_marker_to_body_xyz", marker_xyz);
-    pnh.getParam("mocap_marker_to_body_rpy_deg", marker_rpy_deg);
-    pnh.getParam("mocap_to_world_xyz", world_xyz);
-    pnh.param("mocap_to_world_yaw_deg", world_yaw_deg, 0.0);
+    if (!pnh.getParam("estimator/mocap_marker_to_body_xyz", marker_xyz))
+    {
+        pnh.getParam("mocap_marker_to_body_xyz", marker_xyz);
+    }
+    if (!pnh.getParam("estimator/mocap_marker_to_body_rpy_deg", marker_rpy_deg))
+    {
+        pnh.getParam("mocap_marker_to_body_rpy_deg", marker_rpy_deg);
+    }
+    if (!pnh.getParam("estimator/mocap_to_world_xyz", world_xyz))
+    {
+        pnh.getParam("mocap_to_world_xyz", world_xyz);
+    }
+    if (!pnh.getParam("estimator/mocap_to_world_yaw_deg", world_yaw_deg))
+    {
+        pnh.param("mocap_to_world_yaw_deg", world_yaw_deg, 0.0);
+    }
     if (marker_xyz.size() == 3)
     {
         mocap_marker_to_body_xyz = Eigen::Vector3d(marker_xyz[0], marker_xyz[1], marker_xyz[2]);
@@ -198,23 +215,18 @@ int main(int argc, char **argv)
         pnh.advertise<nav_msgs::Odometry>("odom_out", 10);
 
     ros::Subscriber ext_sub;
-    if (localization_source == "mocap")
+    if (pose_source == PoseSource::Mocap)
     {
         ext_sub = pnh.subscribe<geometry_msgs::PoseStamped>(
             "mocap_pose", 10, MocapCallback, ros::TransportHints().tcpNoDelay());
-        ROS_INFO("px4_estimator started in MOCAP mode (no lidar pitch offset applied)");
-    }
-    else if (localization_source == "lidar")
-    {
-        ext_sub = pnh.subscribe<nav_msgs::Odometry>(
-            "lidar_odom", 1, LidarCallback, ros::TransportHints().tcpNoDelay());
-        ROS_INFO("px4_estimator started in LIDAR mode (pitch=%.2f deg)", lidar_to_body_pitch_deg);
+        ROS_INFO("px4_estimator pose_source=0: MOCAP, topic=%s", ext_sub.getTopic().c_str());
     }
     else
     {
-        ROS_FATAL("Unknown localization_source '%s' (expected 'mocap' or 'lidar')",
-                  localization_source.c_str());
-        return 1;
+        ext_sub = pnh.subscribe<nav_msgs::Odometry>(
+            "lidar_odom", 1, LidarCallback, ros::TransportHints().tcpNoDelay());
+        ROS_INFO("px4_estimator pose_source=1: LIDAR, topic=%s (pitch=%.2f deg)",
+                 ext_sub.getTopic().c_str(), lidar_to_body_pitch_deg);
     }
 
     const ros::Subscriber pose_sub =

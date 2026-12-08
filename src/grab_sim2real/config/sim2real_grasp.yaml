@@ -2,12 +2,13 @@
 vehicle_mass_kg: 1.875
 payload_mass_kg: 0.30
 
-# External localization mode for PX4 EKF2 ('mocap' for dual-mocap drone + target; 'lidar' for Point-LIO)
-localization_source: "mocap"
-mocap_marker_to_body_xyz: [0.0, 0.0, 0.0]      # TODO: calibrate drone VRPN rigid-body origin -> FCU origin [m]
-mocap_marker_to_body_rpy_deg: [0.0, 0.0, 0.0]  # TODO: calibrate drone VRPN rigid-body axes -> FCU FLU axes [deg]
-mocap_to_world_xyz: [0.0, 0.0, 0.0]
-mocap_to_world_yaw_deg: 0.0
+# External localization extrinsics for px4_estimator
+# Set launch argument `pose_source` to 0 (Mocap) or 1 (LiDAR).
+estimator:
+  mocap_marker_to_body_xyz: [0.0, 0.0, 0.0]      # TODO: calibrate drone VRPN rigid-body origin -> FCU origin [m]
+  mocap_marker_to_body_rpy_deg: [0.0, 0.0, 0.0]  # TODO: calibrate drone VRPN rigid-body axes -> FCU FLU axes [deg]
+  mocap_to_world_xyz: [0.0, 0.0, 0.0]
+  mocap_to_world_yaw_deg: 0.0
 
 # Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
 grasp_speed_m_s: 0.40
@@ -83,7 +84,7 @@ actuator:
     thermal_limit_a2s: 110.0
 
 # Motion capture target localization bridge
-# NOTE: When both drone and target use the same VRPN world (`localization_source: "mocap"`),
+# NOTE: When both drone and target use the same VRPN world (`pose_source:=0`),
 # keep `auto_align_on_startup: false` so single/async alignment noise is not frozen into the target frame!
 mocap:
   mocap_target_topic: "/vrpn_client_node/target_box/pose"
