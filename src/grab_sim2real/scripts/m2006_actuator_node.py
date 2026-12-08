@@ -115,19 +115,22 @@ class M2006ActuatorNode:
             return rospy.get_param('~current_grasp/' + key, gcfg.get(key, default))
 
         det_cfg = CurrentGraspConfig(
-            lpf_cutoff_hz=float(_gp('lpf_cutoff_hz', 18.0)),
+            lpf_cutoff_hz=float(_gp('lpf_cutoff_hz', 15.0)),
             coulomb_friction_amp=float(_gp('coulomb_friction_amp', 0.25)),
             viscous_amp_per_m_s=float(_gp('viscous_amp_per_m_s', 0.80)),
+            empty_baseline_deg_knots=tuple(_gp('empty_baseline_deg_knots', [0.0, 100.0, 252.9, 434.4, 670.7])),
+            empty_baseline_amp_knots=tuple(_gp('empty_baseline_amp_knots', [0.05, 0.48, 0.56, 0.82, 1.93])),
             startup_blanking_s=float(_gp('startup_blanking_s', 0.07)),
-            contact_current_thresh_amp=float(_gp('contact_current_thresh_amp', 1.60)),
-            release_current_hysteresis_amp=float(_gp('release_current_hysteresis_amp', 1.00)),
+            contact_current_thresh_amp=float(_gp('contact_current_thresh_amp', 0.70)),
+            min_absolute_current_amp=float(_gp('min_absolute_current_amp', 1.45)),
+            release_current_hysteresis_amp=float(_gp('release_current_hysteresis_amp', 0.45)),
             stall_speed_thresh_m_s=float(_gp('stall_speed_thresh_m_s', 0.035)),
-            contact_delta_min_m=float(_gp('contact_delta_min_m', 0.015)),
+            contact_delta_min_m=float(_gp('contact_delta_min_m', 0.068)),
             empty_close_delta_m=float(empty_close if empty_close is not None else 0.1768),
-            empty_stroke_margin_m=float(_gp('empty_stroke_margin_m', 0.008)),
+            empty_stroke_margin_m=float(_gp('empty_stroke_margin_m', 0.022)),
             confirm_hold_s=float(_gp('confirm_hold_s', 0.06)),
-            drop_current_thresh_amp=float(_gp('drop_current_thresh_amp', 0.45)),
-            slip_stroke_margin_m=float(_gp('slip_stroke_margin_m', 0.003)),
+            drop_current_thresh_amp=float(_gp('drop_current_thresh_amp', 1.15)),
+            slip_stroke_margin_m=float(_gp('slip_stroke_margin_m', 0.012)),
             drop_confirm_s=float(_gp('drop_confirm_s', 0.12)),
             max_close_current_raw=int(_gp('max_close_current_raw', 5000)),
             hold_current_raw=int(_gp('hold_current_raw', 2600)),
@@ -148,7 +151,7 @@ class M2006ActuatorNode:
             ki=float(_p('speed_ki', 0.2)),
             kd=0.0,
             output_limit=float(det_cfg.max_close_current_raw),
-            integral_limit=2500.0,
+            integral_limit=8000.0,  # Allows up to 1.6 A steady elastic compensation without huge position droop
         )
         self.command_mode = str(_p('command_mode', 'velocity'))
 
@@ -298,6 +301,7 @@ class M2006ActuatorNode:
             target_rate = self.cmd_delta_dot_m_s
             phase_cmd = self.cmd_phase
 
+        output_deg = math.degrees(self.mapper.counts_to_output_rad(net_counts))
         if calibrated:
             delta_m = self.mapper.counts_to_delta_m(net_counts)
             delta_dot = self.mapper.motor_rpm_to_delta_dot_m_s(motor_rpm)
@@ -313,6 +317,7 @@ class M2006ActuatorNode:
             delta_m=delta_m,
             delta_dot_m_s=delta_dot,
             phase_cmd=effective_phase,
+            output_deg=output_deg,
         )
 
         hardware_fault = (not can_alive) or jump_fault or snap.thermal_fault

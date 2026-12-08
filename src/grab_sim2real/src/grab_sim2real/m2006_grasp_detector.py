@@ -122,18 +122,23 @@ class SpoolMapper:
 @dataclass(frozen=True)
 class CurrentGraspConfig:
     # Current filtering & baseline subtraction (in Amperes, 1 A = 1000 C610 raw units)
-    lpf_cutoff_hz: float = 18.0
+    lpf_cutoff_hz: float = 15.0
     coulomb_friction_amp: float = 0.25
     viscous_amp_per_m_s: float = 0.80
+    # Optional position-dependent empty elastic restoring current curve I_empty(|theta_out_deg|).
+    # Measured on real tensegrity claw (2026-12-08): 0°->0.05A, 253°->0.56A, 434°->0.82A, 671°->1.93A.
+    empty_baseline_deg_knots: tuple = ()
+    empty_baseline_amp_knots: tuple = ()
     startup_blanking_s: float = 0.07
 
     # 4-way grasp confirmation thresholds
-    contact_current_thresh_amp: float = 1.60
-    release_current_hysteresis_amp: float = 1.00
+    contact_current_thresh_amp: float = 0.70       # Residual current threshold above empty baseline [A]
+    min_absolute_current_amp: float = 1.45         # Minimum absolute filtered current for confirmation [A]
+    release_current_hysteresis_amp: float = 0.45
     stall_speed_thresh_m_s: float = 0.035
-    contact_delta_min_m: float = 0.015
+    contact_delta_min_m: float = 0.065
     empty_close_delta_m: float = 0.1768
-    empty_stroke_margin_m: float = 0.008
+    empty_stroke_margin_m: float = 0.022
     confirm_hold_s: float = 0.06
 
     # Mid-air slip / drop detection during HOLD
@@ -205,8 +210,29 @@ class M2006GraspDetector:
         vals = sorted(self._median_buf)
         return vals[len(vals) // 2]
 
+    def _empty_elastic_amp(self, delta_m: float, output_deg: float | None) -> float:
+        deg_knots = self.cfg.empty_baseline_deg_knots
+        amp_knots = self.cfg.empty_baseline_amp_knots
+        if len(deg_knots) >= 2 and len(deg_knots) == len(amp_knots):
+            if output_deg is not None:
+                x = abs(float(output_deg))
+            else:
+                # Infer normalized progress along empty_close_delta_m -> last knot degree
+                ratio = max(0.0, min(1.2, float(delta_m) / max(1e-4, self.cfg.empty_close_delta_m)))
+                x = ratio * float(deg_knots[-1])
+            if x <= float(deg_knots[0]):
+                return float(amp_knots[0])
+            for i in range(len(deg_knots) - 1):
+                x0, x1 = float(deg_knots[i]), float(deg_knots[i + 1])
+                y0, y1 = float(amp_knots[i]), float(amp_knots[i + 1])
+                if x <= x1 or i == len(deg_knots) - 2:
+                    u = 0.0 if abs(x1 - x0) < 1e-9 else max(0.0, min(1.2, (x - x0) / (x1 - x0)))
+                    return y0 + u * (y1 - y0)
+        return 0.0
+
     def update(self, *, stamp_s: float, current_raw: int, delta_m: float,
-               delta_dot_m_s: float, phase_cmd: str) -> GraspDetectSnapshot:
+               delta_dot_m_s: float, phase_cmd: str,
+               output_deg: float | None = None) -> GraspDetectSnapshot:
         """Advance detector by one feedback tick.
 
         `phase_cmd` must be one of `'STOP'`, `'OPEN'`, `'CLOSE'`, `'HOLD'`.
@@ -227,12 +253,18 @@ class M2006GraspDetector:
         self.thermal_energy_a2s = self.thermal_energy_a2s * decay + (abs_amp * abs_amp) * dt
         thermal_ratio = self.thermal_energy_a2s / max(1e-3, self.cfg.thermal_limit_a2s)
 
-        # Subtract free-running friction / viscous current along closing motion
-        free_amp = 0.0
-        if delta_dot_m_s > 0.005:
-            free_amp = self.cfg.coulomb_friction_amp + self.cfg.viscous_amp_per_m_s * delta_dot_m_s
-        elif self.filtered_current_amp > 0.0:
-            free_amp = 0.5 * self.cfg.coulomb_friction_amp
+        # Subtract position-dependent empty elastic torque baseline + dynamic friction
+        elastic_amp = self._empty_elastic_amp(delta_m, output_deg)
+        has_elastic_curve = len(self.cfg.empty_baseline_deg_knots) >= 2
+        if has_elastic_curve:
+            visc_amp = self.cfg.viscous_amp_per_m_s * max(0.0, float(delta_dot_m_s))
+            free_amp = elastic_amp + visc_amp
+        else:
+            free_amp = 0.0
+            if delta_dot_m_s > 0.005:
+                free_amp = self.cfg.coulomb_friction_amp + self.cfg.viscous_amp_per_m_s * delta_dot_m_s
+            elif self.filtered_current_amp > 0.0:
+                free_amp = 0.5 * self.cfg.coulomb_friction_amp
         self.residual_current_amp = self.filtered_current_amp - free_amp
 
         if thermal_ratio >= 1.0:
@@ -261,13 +293,18 @@ class M2006GraspDetector:
 
         if self.state in (self.STATE_IDLE, self.STATE_SEEK, self.STATE_CANDIDATE):
             if not in_blanking and stalled and at_empty_endstop and (
-                self.residual_current_amp >= self.cfg.contact_current_thresh_amp
+                self.filtered_current_amp >= self.cfg.min_absolute_current_amp
+                or self.residual_current_amp >= self.cfg.contact_current_thresh_amp
             ):
-                # Jaws closed all the way to the empty mechanical limit without hitting an object!
+                # Jaws closed all the way to the empty mechanical/elastic limit without hitting an object!
                 self.state = self.STATE_EMPTY_LIMIT
                 self._candidate_since_s = None
-            elif not in_blanking and stalled and in_valid_stroke and (
-                self.residual_current_amp >= self.cfg.contact_current_thresh_amp
+            elif (
+                not in_blanking
+                and stalled
+                and in_valid_stroke
+                and self.residual_current_amp >= self.cfg.contact_current_thresh_amp
+                and self.filtered_current_amp >= self.cfg.min_absolute_current_amp
             ):
                 if self._candidate_since_s is None:
                     self._candidate_since_s = now

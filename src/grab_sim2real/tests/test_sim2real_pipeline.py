@@ -316,7 +316,8 @@ def test_ros1_configs_launch_and_python38_compatibility():
     assert cfg['hover_thrust'] == 0.47
     assert cfg['localization_source'] == 'mocap'
     assert cfg['mocap']['auto_align_on_startup'] is False
-    assert cfg['actuator']['calibrated'] is False
+    assert cfg['actuator']['calibrated'] is True
+    assert len(cfg['actuator']['current_grasp']['empty_baseline_deg_knots']) == 5
     assert cfg['enable_residual'] is False
 
     tree = ET.parse(PKG_ROOT / 'launch' / 'sim2real_grasp.launch')

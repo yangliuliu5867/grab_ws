@@ -32,48 +32,52 @@ preload_force_n: 12.0
 flight_radius_m: 3.5
 
 # Actuator / Winch interface (DJI M2006 + C610 over SocketCAN)
-# SAFETY INTERLOCK: `calibrated` defaults to false; planner & driver refuse motion until stroke is calibrated!
+# Bench-calibrated on 2026-12-08 from unloaded (18:47:20, full close 670.7 deg) & loaded (18:48:24, clamp 450.5~481.9 deg) logs.
 actuator:
   motor_type: "dji_m2006_c610"
   can_interface: "can0"
   motor_id: 1
   gear_ratio: 36.0
-  direction: 1                         # +1 or -1: closing (+delta) rotation sign on M2006 shaft
-  calibrated: false                    # Set true ONLY after filling spool_radius_m / delta_max_m / empty_close_delta_m / v_max_m_s
-  allow_uncalibrated_dry_run: false    # Keep false in real flight!
+  direction: 1                         # Verified: +deg (+0 -> +670.7 deg) closes jaws, +current_raw applies closing torque
+  calibrated: true                     # Bench angle-current curve calibrated (1.0 s full stroke => v_max = 0.1768 m/s)
+  allow_uncalibrated_dry_run: false
   dry_run_sim: false
-  auto_zero_on_first_feedback: false   # Prefer calling `rosservice call /grab_sim2real/zero_actuator` with jaws fully open
-  spool_radius_m: null                 # TODO: effective winch spool radius [m/rad]
-  delta_max_m: null                    # TODO: maximum safe tendon travel [m]
-  empty_close_delta_m: null            # TODO: tendon travel where empty jaws hit mechanical end-stop [m]
-  v_max_m_s: null                      # TODO: calibrated maximum tendon closing speed [m/s]
+  auto_zero_on_first_feedback: false   # Call `rosservice call /grab_sim2real/zero_actuator` with jaws fully open before arming!
+  spool_radius_m: 0.015103             # 0.1768 m / (670.736 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
+  delta_max_m: 0.1768                  # Full calibrated travel [m]
+  empty_close_delta_m: 0.1768          # Empty end-stop at +670.7 deg [m]
+  v_max_m_s: 0.1768                    # Bench-measured 1.0 s full open->close speed [m/s]
   # Vector from FCU/mocap body origin B to `lidar_imu` origin L (where joint_opt_winch_calibration.json was calibrated)
-  origin_offset_body_m: [0.0, 0.0, 0.0]  # TODO: measure [dx, dy, dz] from FCU control origin to lidar_imu (or re-fit jaw polynomial in FCU frame)
+  origin_offset_body_m: [0.0, 0.0, 0.0]  # TODO: measure [dx, dy, dz] from FCU control origin to lidar_imu in mocap mode
   command_mode: "velocity"
   preclosure_lead_s: 0.08
-  entry_gap_margin_m: 0.020
+  entry_gap_margin_m: 0.030
   grip_compression_m: 0.008
   pos_kp: 80.0
   pos_kd: 1.0
   speed_kp: 8.0
   speed_ki: 0.2
-  # 4-criterion M2006 current-based grasp confirmation & thermal protection
+  # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-08 bench logs)
   current_grasp:
-    lpf_cutoff_hz: 18.0
+    lpf_cutoff_hz: 15.0
     coulomb_friction_amp: 0.25
     viscous_amp_per_m_s: 0.80
+    # Real measured empty tensegrity elastic current I_empty(pos_deg):
+    empty_baseline_deg_knots: [0.0, 100.0, 252.9, 434.4, 670.7]
+    empty_baseline_amp_knots: [0.05, 0.48, 0.56, 0.82, 1.93]
     startup_blanking_s: 0.07
-    contact_current_thresh_amp: 1.60   # TODO: tune from bench empty-close vs box-clamp current logs [A]
-    release_current_hysteresis_amp: 1.00
+    contact_current_thresh_amp: 0.70   # Net residual delta_I = I_fb - I_empty(pos) >= 0.70 A (loaded measured +1.11 ~ +1.24 A; empty <= +0.25 A)
+    min_absolute_current_amp: 1.45     # Absolute filtered current >= 1.45 A (loaded measured 2.00 ~ 2.28 A)
+    release_current_hysteresis_amp: 0.45
     stall_speed_thresh_m_s: 0.035
-    contact_delta_min_m: 0.015
-    empty_stroke_margin_m: 0.008       # Reject end-stop stall within 8 mm of empty_close_delta_m
+    contact_delta_min_m: 0.068         # >= ~258 deg (avoids early approach region)
+    empty_stroke_margin_m: 0.022       # Reject > ~587 deg (loaded stops at 450~482 deg; empty reaches 671 deg -> 189 deg safety margin!)
     confirm_hold_s: 0.06
-    drop_current_thresh_amp: 0.45
-    slip_stroke_margin_m: 0.003
+    drop_current_thresh_amp: 1.15      # Below empty+margin hold torque -> slip/drop
+    slip_stroke_margin_m: 0.012        # Slip past ~625 deg -> object lost!
     drop_confirm_s: 0.12
     max_close_current_raw: 5000        # 5.0 A peak during fast closure
-    hold_current_raw: 2600             # 2.6 A continuous clamp hold after confirmation
+    hold_current_raw: 2600             # 2.6 A continuous clamp hold after confirmation (covers 2.28 A tight clamp comfortably)
     open_current_raw: 2500
     thermal_tau_s: 15.0
     thermal_limit_a2s: 110.0
