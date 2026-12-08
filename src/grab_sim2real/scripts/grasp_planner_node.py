@@ -269,14 +269,30 @@ class GraspPlannerNode:
                 self.measured_delta if self.measured_delta is not None else 0.0,
                 self.measured_delta_dot)
 
-    def _matches_start(self, start):
+    def _start_mismatch(self, start, *, limit_fraction=1.0):
         pos, vel, yaw, delta, delta_dot = self._start_state()
         yaw_error = math.atan2(math.sin(yaw - start[2]), math.cos(yaw - start[2]))
-        return (np.linalg.norm(pos - start[0]) <= 0.06
-                and np.linalg.norm(vel - start[1]) <= 0.10
-                and abs(yaw_error) <= math.radians(8.0)
-                and abs(delta - start[3]) <= 0.005
-                and abs(delta_dot - start[4]) <= 0.025)
+        for name, error, limit, unit in (
+            ('position', np.linalg.norm(pos - start[0]), 0.06, 'm'),
+            ('velocity', np.linalg.norm(vel - start[1]), 0.10, 'm/s'),
+            ('yaw', abs(math.degrees(yaw_error)), 8.0, 'deg'),
+            ('winch position', abs(delta - start[3]), 0.005, 'm'),
+            ('winch velocity', abs(delta_dot - start[4]), 0.025, 'm/s'),
+        ):
+            threshold = limit * limit_fraction
+            if not error <= threshold:
+                return f'{name} drift {error:.4g} {unit} exceeds {threshold:.4g} {unit}'
+        return None
+
+    def _prepared_plan_error(self, now):
+        if not (self.armed and self.offboard):
+            return 'vehicle not armed in OFFBOARD'
+        error = self._readiness_error(now)
+        if error:
+            return error
+        if self._prepared_plan is None:
+            return 'pre-solve in progress' if self._planning else 'no prepared trajectory'
+        return self._start_mismatch(self._prepared_plan[1])
 
     def _queue_plan_locked(self, source, *, prepare=False, manual=False):
         if self._planning or self.mission_start_time is not None:
@@ -288,7 +304,8 @@ class GraspPlannerNode:
         start = self._start_state()
         target = self.target_center.copy(), self.target_yaw, self.delivery_goal.copy()
         self._planning = True
-        self.phase_pub.publish(String(data='planning'))
+        if self._prepared_plan is None:
+            self.phase_pub.publish(String(data='planning'))
         rospy.loginfo('Solving 5D MINCO grasp mission (%s)', source)
         threading.Thread(
             target=self._solve_plan, args=(self._planning_generation, source, start, target, prepare, manual),
@@ -309,7 +326,8 @@ class GraspPlannerNode:
                 self._planning = False
                 if generation == self._planning_generation:
                     self._retry_after = rospy.Time.now() + rospy.Duration(3.0)
-                    self.phase_pub.publish(String(data='idle'))
+                    if self._prepared_plan is None:
+                        self.phase_pub.publish(String(data='idle'))
                     rospy.logerr('5D MINCO planning rejected (%s): %s', source, exc)
             return
 
@@ -323,10 +341,13 @@ class GraspPlannerNode:
                     self.fsm_cmd == 3 if prepare else self.fsm_cmd in (5, 6)
                 )
             )
-            if not valid_command or self._readiness_error(now) or not self._matches_start(start):
+            error = ('flight command changed' if not valid_command else
+                     self._readiness_error(now) or self._start_mismatch(start))
+            if error:
                 self._retry_after = now + rospy.Duration(1.0)
-                self.phase_pub.publish(String(data='idle'))
-                rospy.logwarn('Discarded grasp plan (%s): vehicle or actuator state changed during solve', source)
+                if self._prepared_plan is None:
+                    self.phase_pub.publish(String(data='idle'))
+                rospy.logwarn('Discarded grasp plan (%s): %s', source, error)
                 return
             if prepare:
                 self._prepared_plan = (candidate, start)
@@ -351,19 +372,23 @@ class GraspPlannerNode:
         if not self.use_static_target_without_mocap or self.fsm_cmd != 3:
             return
         ready = self.armed and self.offboard and not self._readiness_error(now)
+        refresh_needed = True
         if self._prepared_plan is not None:
-            if ready and self._matches_start(self._prepared_plan[1]):
-                return
-            self._prepared_plan = None
-            self._hover_since = None
-            self.phase_pub.publish(String(data='idle'))
+            error = self._prepared_plan_error(now)
+            if error:
+                rospy.logwarn('Prepared grasp plan expired: %s', error)
+                self._prepared_plan = None
+                self.phase_pub.publish(String(data='planning' if self._planning else 'idle'))
+            else:
+                # Start replacing the plan before drift reaches the execution limit.
+                refresh_needed = bool(self._start_mismatch(self._prepared_plan[1], limit_fraction=0.6))
         if (not ready or abs(self.pos[2] - self.hover_altitude) > 0.12
                 or np.linalg.norm(self.vel) > 0.08 or abs(self.measured_delta_dot) > 0.015):
             self._hover_since = None
             return
         if self._hover_since is None:
             self._hover_since = now
-        elif (now - self._hover_since).to_sec() >= 0.5 and now >= self._retry_after:
+        elif refresh_needed and (now - self._hover_since).to_sec() >= 0.5 and now >= self._retry_after:
             self._queue_plan_locked('fixed_target_hover', prepare=True)
 
     def _fsm_cb(self, msg: Int32):
@@ -375,12 +400,13 @@ class GraspPlannerNode:
             self.fsm_cmd = new_cmd
             if new_cmd == 5 and self.use_static_target_without_mocap:
                 now = rospy.Time.now()
-                if (self._prepared_plan is not None and self.armed and self.offboard
-                        and not self._readiness_error(now) and self._matches_start(self._prepared_plan[1])):
-                    self._activate_plan_locked(self._prepared_plan[0], 'prepared_fsm_cmd_5', now)
-                else:
+                error = self._prepared_plan_error(now)
+                if error:
                     self._stop_mission_locked('prepared_plan_unavailable')
-                    rospy.logwarn('No valid prepared grasp plan; return to cmd 3 and wait for plan_ready before pressing 5')
+                    rospy.logwarn('No valid prepared grasp plan (%s). Return to cmd 3 and wait for plan_ready.', error)
+                else:
+                    self._planning_generation += 1
+                    self._activate_plan_locked(self._prepared_plan[0], 'prepared_fsm_cmd_5', now)
                 return
             if prev_cmd in (3, 5, 6):
                 self._stop_mission_locked(f'fsm_cmd_{prev_cmd}_to_{new_cmd}')
