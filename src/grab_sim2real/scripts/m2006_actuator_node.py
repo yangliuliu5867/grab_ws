@@ -94,7 +94,7 @@ class M2006ActuatorNode:
         self.control_hz = float(_p('control_hz', 100.0))
         self.can_timeout_s = float(_p('can_timeout_s', 0.20))
         self.cmd_timeout_s = float(_p('cmd_timeout_s', 0.25))
-        self.max_output_rpm = float(_p('max_output_rpm', 300.0))
+        self.max_output_rpm = float(_p('max_output_rpm', 250.0))
 
         delta_max = _p('delta_max_m', None)
         empty_close = _p('empty_close_delta_m', delta_max)
@@ -227,8 +227,13 @@ class M2006ActuatorNode:
                 continue
             if len(frame) < 16:
                 continue
-            can_id, dlc, data = struct.unpack('=IB3x8s', frame)
-            if (can_id & socket.CAN_EFF_MASK) != self.feedback_can_id or dlc < 6:
+            can_id, dlc, data = struct.unpack('=IB3x8s', frame[:16])
+            # Reject error or RTR frames; note Orin NX custom gs_usb_5.10 driver leaves
+            # `cf->can_dlc == 0` (`can_frame_set_cc_len` no-op in compat_5_10.h) while
+            # still populating all 8 payload bytes, so accept dlc == 0 as well as >= 6.
+            if can_id & (socket.CAN_ERR_FLAG | socket.CAN_RTR_FLAG):
+                continue
+            if (can_id & socket.CAN_EFF_MASK) != self.feedback_can_id or (dlc != 0 and dlc < 6):
                 continue
             enc, speed_rpm, cur_raw = struct.unpack('>Hhh', data[0:6])
             with self._lock:
