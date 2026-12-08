@@ -47,7 +47,7 @@ actuator:
   spool_radius_m: 0.012773             # 0.1768 m / (793.0 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
   delta_max_m: 0.1768                  # Full calibrated travel [m]
   empty_close_delta_m: 0.1768          # Empty end-stop at +793.0 deg [m]
-  v_max_m_s: 0.48                      # Bench-verified 381 RPM (0.51 m/s) peak on battery; 0.48 m/s (~359 RPM) safe in-flight limit
+  v_max_m_s: 0.55                      # Bench-verified 436.8 RPM (0.584 m/s) peak at 3.94A; 0.55 m/s (~411 RPM) safe limit
   max_output_rpm: 500.0                # M2006 36:1 output shaft ceiling [RPM]
   # Vector from FCU/mocap body origin B to `lidar_imu` origin L (where joint_opt_winch_calibration.json was calibrated)
   origin_offset_body_m: [0.0, 0.0, 0.0]  # TODO: measure [dx, dy, dz] from FCU control origin to lidar_imu in mocap mode
