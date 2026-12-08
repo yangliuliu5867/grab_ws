@@ -21,6 +21,7 @@ catkin_install_python(PROGRAMS
   scripts/ctbr_residual_node.py
   scripts/mocap_target_bridge.py
   scripts/m2006_actuator_node.py
+  scripts/calibrate_m2006_grasp.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

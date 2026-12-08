@@ -534,7 +534,7 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
             or not 0. <= firm_min_forward_speed <= .8
             or not .002 <= grip_compression <= .015
             or not .10 <= lift_height <= 1.0
-            or not 0. < entry_gap_margin <= .04
+            or not 0. < entry_gap_margin <= .08
             or not 0. <= tip_depth <= .05
             or (lift_forward is not None and not 0. <= lift_forward < 3.)
             or vehicle_mass <= 0. or not 0. <= payload_mass <= MAX_PAYLOAD_MASS_KG or gravity <= 0. or (max_iterations is not None and max_iterations < 1)):
