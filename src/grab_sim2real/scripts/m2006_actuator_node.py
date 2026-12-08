@@ -91,6 +91,11 @@ class M2006ActuatorNode:
         self.feedback_can_id = 0x200 + self.motor_id
         self.dry_run_sim = bool(_p('dry_run_sim', False))
         self.auto_zero_on_first_feedback = bool(_p('auto_zero_on_first_feedback', False))
+        self.active_zero_hold = bool(_p('active_zero_hold', True))
+        self.home_close_rpm = float(_p('home_close_rpm', 90.0))
+        self.home_endstop_current_amp = float(_p('home_endstop_current_amp', 1.82))
+        self.home_max_current_raw = int(_p('home_max_current_raw', 2400))
+        self.home_timeout_s = float(_p('home_timeout_s', 4.5))
         self.control_hz = float(_p('control_hz', 100.0))
         self.can_timeout_s = float(_p('can_timeout_s', 0.20))
         self.cmd_timeout_s = float(_p('cmd_timeout_s', 0.25))
@@ -167,6 +172,9 @@ class M2006ActuatorNode:
         self.cmd_delta_dot_m_s = 0.0
         self.cmd_phase = 'STOP'
         self.last_cmd_mono = 0.0
+        self.homing_stage = 'NONE'  # 'NONE', 'SEEK_ENDSTOP', 'RETURN_ZERO'
+        self.homing_start_mono = 0.0
+        self.homing_stall_since: float | None = None
 
         self.sock: socket.socket | None = None
         self._running = True
@@ -185,6 +193,7 @@ class M2006ActuatorNode:
                          queue_size=10, tcp_nodelay=True)
         rospy.Subscriber('/mavros/state', State, self._mavros_state_cb, queue_size=5)
         self.zero_srv = rospy.Service('/grab_sim2real/zero_actuator', Trigger, self._handle_zero)
+        self.home_srv = rospy.Service('/grab_sim2real/home_actuator', Trigger, self._handle_home)
 
         rospy.on_shutdown(self._shutdown)
         rospy.Timer(rospy.Duration(1.0 / self.control_hz), self._control_tick)
@@ -263,10 +272,32 @@ class M2006ActuatorNode:
                 return TriggerResponse(success=False, message='No active CAN feedback from M2006/C610')
             self.mapper.unwrapper.set_zero_here(self.encoder_raw)
             self.net_counts = 0
+            self.homing_stage = 'NONE'
             self.pos_pid.reset()
             self.speed_pid.reset()
             self.detector.reset(preserve_thermal=True)
         return TriggerResponse(success=True, message='M2006 current open position set as delta=0.0 m')
+
+    def _handle_home(self, _req) -> TriggerResponse:
+        """Eliminate tensegrity 0-point drift by closing empty to 1.82A end-stop (+670.7 deg) and backing off to 0.0 deg."""
+        with self._lock:
+            if self.armed:
+                return TriggerResponse(success=False, message='Refusing to home M2006 while UAV is ARMED!')
+            if not self.mapper.cfg.is_valid():
+                return TriggerResponse(success=False, message='Actuator parameters not calibrated')
+            alive = (time.monotonic() - self.last_feedback_mono) <= self.can_timeout_s
+            if not alive and not self.dry_run_sim:
+                return TriggerResponse(success=False, message='No active CAN feedback from M2006/C610')
+            self.homing_stage = 'SEEK_ENDSTOP'
+            self.homing_start_mono = time.monotonic()
+            self.homing_stall_since = None
+            self.pos_pid.reset()
+            self.speed_pid.reset()
+            self.detector.reset(preserve_thermal=True)
+        return TriggerResponse(
+            success=True,
+            message='Started empty-close homing: closing to 1.82A end-stop (+670.7 deg) then driving back to true 0.0 deg (ensure jaws are EMPTY!)',
+        )
 
     def _cmd_cb(self, msg: Float64MultiArray):
         if len(msg.data) < 5:
@@ -300,14 +331,81 @@ class M2006ActuatorNode:
             target_delta = self.cmd_delta_m
             target_rate = self.cmd_delta_dot_m_s
             phase_cmd = self.cmd_phase
+            homing_stage = self.homing_stage
+            armed = self.armed
+
+        if armed and homing_stage != 'NONE':
+            with self._lock:
+                self.homing_stage = 'NONE'
+            homing_stage = 'NONE'
 
         output_deg = math.degrees(self.mapper.counts_to_output_rad(net_counts))
+        output_rpm = float(motor_rpm) / float(self.mapper.cfg.gear_ratio)
         if calibrated:
             delta_m = self.mapper.counts_to_delta_m(net_counts)
             delta_dot = self.mapper.motor_rpm_to_delta_dot_m_s(motor_rpm)
         else:
             delta_m = 0.0
             delta_dot = 0.0
+
+        # Handle non-blocking empty-endstop auto-homing state machine
+        if homing_stage != 'NONE' and can_alive and calibrated:
+            snap = self.detector.update(
+                stamp_s=now_mono, current_raw=cur_raw, delta_m=delta_m,
+                delta_dot_m_s=delta_dot, phase_cmd='STOP', output_deg=output_deg,
+            )
+            if (now_mono - self.homing_start_mono) > self.home_timeout_s:
+                with self._lock:
+                    self.homing_stage = 'NONE'
+                self.pos_pid.reset()
+                self.speed_pid.reset()
+                self._send_current_raw(0)
+                rospy.logerr('M2006 auto-homing timed out (> %.1f s)', self.home_timeout_s)
+                return
+
+            if homing_stage == 'SEEK_ENDSTOP':
+                close_rpm = float(self.mapper.cfg.direction) * abs(self.home_close_rpm)
+                current_out = int(round(self.speed_pid.update(
+                    close_rpm - output_rpm, dt, output_limit=self.home_max_current_raw,
+                )))
+                self._send_current_raw(current_out)
+                if (now_mono - self.homing_start_mono) > 0.20 and (
+                    snap.filtered_current_amp >= self.home_endstop_current_amp
+                    and abs(output_rpm) <= 4.0
+                ):
+                    if self.homing_stall_since is None:
+                        self.homing_stall_since = now_mono
+                    elif (now_mono - self.homing_stall_since) >= 0.15:
+                        end_counts = self.mapper.delta_to_net_counts(float(self.mapper.cfg.empty_close_delta_m))
+                        with self._lock:
+                            self.mapper.unwrapper.anchor_at_net_counts(end_counts)
+                            self.net_counts = end_counts
+                            self.homing_stage = 'RETURN_ZERO'
+                            self.homing_start_mono = now_mono
+                        self.pos_pid.reset()
+                        self.speed_pid.reset()
+                        rospy.loginfo('M2006 homing anchored at empty end-stop (I=%.2f A); returning to true 0.0 deg',
+                                      snap.filtered_current_amp)
+                else:
+                    self.homing_stall_since = None
+                self.status_pub.publish(String(data=f'HOMING_CLOSE(I={snap.filtered_current_amp:.2f}A)'))
+                return
+
+            if homing_stage == 'RETURN_ZERO':
+                pos_rad = self.mapper.counts_to_output_rad(net_counts)
+                rpm_cmd = max(-140.0, min(140.0, self.pos_pid.update(0.0 - pos_rad, dt)))
+                current_out = int(round(self.speed_pid.update(
+                    rpm_cmd - output_rpm, dt, output_limit=2200,
+                )))
+                self._send_current_raw(current_out)
+                if abs(math.degrees(pos_rad)) <= 3.0 and abs(output_rpm) <= 3.0:
+                    with self._lock:
+                        self.homing_stage = 'NONE'
+                    self.pos_pid.reset()
+                    self.speed_pid.reset()
+                    rospy.loginfo('M2006 auto-homing complete: locked at true 0.0 deg!')
+                self.status_pub.publish(String(data=f'HOMING_OPEN(deg={output_deg:.1f})'))
+                return
 
         # If planner command timed out: hold grip if already confirmed, otherwise stop safely
         effective_phase = phase_cmd if cmd_fresh else ('HOLD' if self.detector.state == M2006GraspDetector.STATE_CONFIRMED else 'STOP')
@@ -327,7 +425,6 @@ class M2006ActuatorNode:
         if ready and effective_phase != 'STOP' and not snap.empty_limit:
             max_delta = float(self.mapper.cfg.delta_max_m)
             safe_target_delta = max(0.0, min(max_delta, target_delta))
-            output_rpm = float(motor_rpm) / float(self.mapper.cfg.gear_ratio)
 
             if snap.confirmed or effective_phase == 'HOLD':
                 # Continuous hold: gentle positive closing bias capped at safe hold_current_raw
@@ -354,6 +451,14 @@ class M2006ActuatorNode:
                 current_out = int(round(self.speed_pid.update(
                     rpm_cmd - output_rpm, dt, output_limit=snap.allowed_current_raw,
                 )))
+        elif ready and effective_phase == 'STOP' and self.active_zero_hold and not snap.empty_limit:
+            # Active zero-position hold while idle: prevents tensegrity shell & gearbox friction drift!
+            # At 0 deg natural equilibrium, holding current is near 0.00~0.08 A (zero heating).
+            pos_rad = self.mapper.counts_to_output_rad(net_counts)
+            rpm_cmd = max(-100.0, min(100.0, self.pos_pid.update(0.0 - pos_rad, dt)))
+            current_out = int(round(self.speed_pid.update(
+                rpm_cmd - output_rpm, dt, output_limit=1600,
+            )))
         else:
             self.pos_pid.reset()
             self.speed_pid.reset()

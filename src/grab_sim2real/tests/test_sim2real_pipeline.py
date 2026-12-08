@@ -244,15 +244,24 @@ def test_m2006_current_grasp_detector_spike_empty_confirm_and_drop():
     assert not snap_e.confirmed
     assert snap_e.allowed_current_raw == 0
 
-    # 5) SpoolMapper round-trip kinematics check
+    # 5) SpoolMapper round-trip kinematics & end-stop homing zero-drift recovery check
     mapper = SpoolMapper(SpoolMappingConfig(
-        calibrated=True, gear_ratio=36.0, spool_radius_m=0.015,
-        direction=-1, delta_max_m=0.16, empty_close_delta_m=0.16, v_max_m_s=0.20,
+        calibrated=True, gear_ratio=36.0, spool_radius_m=0.015103,
+        direction=1, delta_max_m=0.1768, empty_close_delta_m=0.1768, v_max_m_s=0.1768,
     ))
     rad = mapper.delta_to_output_rad(0.09)
-    assert np.isclose(rad, -6.0)
+    assert np.isclose(rad, 0.09 / 0.015103)
     rpm = mapper.delta_dot_to_output_rpm(0.15)
     assert np.isclose(mapper.motor_rpm_to_delta_dot_m_s(rpm * 36.0), 0.15)
+
+    # Simulate power-on with +80 deg friction-stuck drift: close to endstop, anchor, unwind to true 0
+    mapper.unwrapper.update(1000)  # initial drifted raw encoder
+    mapper.unwrapper.total_counts = 420000  # reaches empty-close endstop from drifted start
+    end_counts = mapper.delta_to_net_counts(0.1768)
+    mapper.unwrapper.anchor_at_net_counts(end_counts)
+    assert mapper.unwrapper.homed
+    net_at_end = mapper.unwrapper.total_counts - mapper.unwrapper.zero_offset_counts
+    assert np.isclose(mapper.counts_to_delta_m(net_at_end), 0.1768, atol=1e-5)
 
 
 def test_ctbr_residual_zero_torch_passthrough():

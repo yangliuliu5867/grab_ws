@@ -67,6 +67,14 @@ class EncoderUnwrapper:
         self.homed = self.initialized
         self.jump_fault = False
 
+    def anchor_at_net_counts(self, expected_net_counts: int):
+        """Anchor current physical position to `expected_net_counts` (e.g. empty-close end-stop)."""
+        if not self.initialized:
+            raise RuntimeError('Cannot anchor encoder before receiving first CAN sample')
+        self.zero_offset_counts = int(self.total_counts) - int(expected_net_counts)
+        self.homed = True
+        self.jump_fault = False
+
     def update(self, raw_encoder: int) -> int:
         enc = int(raw_encoder) % M2006_ENCODER_COUNTS
         if not self.initialized:
@@ -113,6 +121,11 @@ class SpoolMapper:
 
     def delta_to_output_rad(self, delta_m: float) -> float:
         return float(self.cfg.direction) * float(delta_m) / self.radius_m
+
+    def delta_to_net_counts(self, delta_m: float) -> int:
+        output_rad = self.delta_to_output_rad(delta_m)
+        motor_rad = output_rad * float(self.cfg.gear_ratio)
+        return int(round(motor_rad / (2.0 * math.pi) * float(M2006_ENCODER_COUNTS)))
 
     def delta_dot_to_output_rpm(self, delta_dot_m_s: float) -> float:
         output_rad_s = float(self.cfg.direction) * float(delta_dot_m_s) / self.radius_m

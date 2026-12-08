@@ -26,8 +26,9 @@ roslaunch grab_sim2real sim2real_grasp.launch \
   mocap_target_topic:=/vrpn_client_node/target_box/pose \
   enable_residual:=false
 
-# 5) 地面未解锁时：将夹爪完全张开后执行 M2006 零位归零 (必须在解锁前完成！)
-rosservice call /grab_sim2real/zero_actuator
+# 5) 地面未解锁且空爪无物体时：一键自动消除张拉整体零点漂移（自动闭合到1.82A终点锚定670.7° -> 主动退回真0.0°并锁零！）
+rosservice call /grab_sim2real/home_actuator
+# （备选：若你已手动将爪子完全拉开到真零点，也可直接清零：rosservice call /grab_sim2real/zero_actuator）
 
 # 6) 启动状态监控与 FSM 键盘指令终端 (检查动捕飞机、PX4 Local、动捕目标物、M2006 状态均正常)
 cd ~/grab_ws && source devel/setup.bash
