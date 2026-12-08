@@ -20,10 +20,12 @@ nmpc_hover_z: 0.5
 nmpc_hover_yaw: 0.0
 planner_command_topic: /position_command
 planner_horizon_topic: /position_command_horizon
-planner_command_timeout: 0.5
+planner_command_timeout: 0.25
+state_timeout: 0.25
 
-# 与 Jiangyin/nmpc 相同的有界 XY 位置积分修正。
+# 与 Jiangyin/nmpc 相同的有界 XY 位置积分修正（仅在悬停/固定航线启用，动态抓取 cmd5/cmd6 自动清零禁用以防爪尖偏移）。
 nmpc_enable_xy_integral: true
+nmpc_disable_xy_integral_on_track: true
 nmpc_xy_integral_gain: 0.08
 nmpc_xy_integral_limit: 0.10
 nmpc_xy_integral_leak: 0.01

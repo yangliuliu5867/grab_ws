@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """ROS 1 Noetic node: safety-gated 4-channel CTBR PPO residual over NMPC."""
+from __future__ import annotations
+
 from pathlib import Path
 import numpy as np
 import rospy
@@ -26,7 +28,7 @@ class CtbrResidualNode:
             gravity=float(rospy.get_param('~gravity', 9.8015)),
             min_throttle=float(rospy.get_param('~min_throttle', 0.05)),
             max_throttle=float(rospy.get_param('~max_throttle', 0.90)),
-            rate_limit_rad_s=tuple(rospy.get_param('~rate_limit_rad_s', [-6.0, 6.0])),
+            rate_limit_rad_s=tuple(rospy.get_param('~rate_limit_rad_s', [-3.14, 3.14])),
             obs_timeout_s=float(rospy.get_param('~obs_timeout_s', 0.15)),
             enabled=bool(rospy.get_param('~enable_residual', False)),
         )
@@ -41,7 +43,10 @@ class CtbrResidualNode:
         self.armed = False
         self.offboard = False
         self.fsm_cmd = 0
-        self.last_obs_stamp = None
+        self.pose_stamp: rospy.Time | None = None
+        self.vel_stamp: rospy.Time | None = None
+        self.imu_stamp: rospy.Time | None = None
+        self.ref_stamp: rospy.Time | None = None
 
         self.pub = rospy.Publisher(
             rospy.get_param('~output_attitude_topic', '/mavros/setpoint_raw/attitude'),
@@ -71,16 +76,20 @@ class CtbrResidualNode:
         q = msg.pose.orientation
         self.pos = np.array([p.x, p.y, p.z], dtype=float)
         self.quat_xyzw = np.array([q.x, q.y, q.z, q.w], dtype=float)
-        self.last_obs_stamp = rospy.Time.now()
+        self.pose_stamp = rospy.Time.now()
 
     def _vel_cb(self, msg: TwistStamped):
         v = msg.twist.linear
         self.vel = np.array([v.x, v.y, v.z], dtype=float)
-        self.runtime.update_velocity_estimate(self.vel, msg.header.stamp.to_sec())
+        now = rospy.Time.now()
+        stamp_s = now.to_sec() if msg.header.stamp.is_zero() else msg.header.stamp.to_sec()
+        self.runtime.update_velocity_estimate(self.vel, stamp_s)
+        self.vel_stamp = now
 
     def _imu_cb(self, msg: Imu):
         w = msg.angular_velocity
         self.gyro = np.array([w.x, w.y, w.z], dtype=float)
+        self.imu_stamp = rospy.Time.now()
 
     def _ref_cb(self, msg: PositionCommand):
         self.reference = (
@@ -90,6 +99,7 @@ class CtbrResidualNode:
             float(msg.yaw),
             float(msg.yaw_dot),
         )
+        self.ref_stamp = rospy.Time.now()
 
     def _loaded_cb(self, msg: Bool):
         self.loaded = bool(msg.data)
@@ -101,8 +111,15 @@ class CtbrResidualNode:
     def _fsm_cb(self, msg: Int32):
         self.fsm_cmd = int(msg.data)
 
+    def _worst_obs_age_s(self) -> float:
+        stamps = (self.pose_stamp, self.vel_stamp, self.imu_stamp, self.ref_stamp)
+        if any(s is None for s in stamps):
+            return 1e9
+        now = rospy.Time.now()
+        return max((now - s).to_sec() for s in stamps)
+
     def _att_cb(self, msg: AttitudeTarget):
-        age = 1e9 if self.last_obs_stamp is None else (rospy.Time.now() - self.last_obs_stamp).to_sec()
+        age = self._worst_obs_age_s()
         base_rates = [msg.body_rate.x, msg.body_rate.y, msg.body_rate.z]
         throttle, rates, _ = self.runtime.step(
             baseline_throttle=msg.thrust,

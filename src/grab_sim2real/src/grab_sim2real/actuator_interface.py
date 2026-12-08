@@ -1,34 +1,66 @@
 """Configurable actuator/winch interface for real-vehicle deployment.
 
-Once the real motor stroke, closing speed/delay, and control strategy are
-finalized, plug the hardware driver or topic mapping into `ActuatorConfig`
-and `ActuatorInterface`.
+Enforces explicit motor-stroke calibration before flight (unless dry-run is
+explicitly authorized) and prevents premature jaw closure prior to entering
+the spatial + relative-velocity grasp window.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
 import numpy as np
 
-from .joint_optimizer import joint_winch_velocity
 from .winch_kinematics import WinchKinematics, default_kinematics
 
 
 @dataclass(frozen=True)
 class ActuatorConfig:
+    calibrated: bool = False
+    allow_uncalibrated_dry_run: bool = False
     delta_max_m: float | None = None
+    empty_close_delta_m: float | None = None
     v_max_m_s: float | None = None
+    spool_radius_m: float | None = None
+    origin_offset_body_m: tuple = (0.0, 0.0, 0.0)
     command_mode: str = 'velocity'  # 'velocity' or 'position'
     preclosure_lead_s: float = 0.08
     entry_gap_margin_m: float = 0.020
     grip_compression_m: float = 0.008
 
+    def is_flight_calibrated(self) -> bool:
+        return (
+            bool(self.calibrated)
+            and self.delta_max_m is not None and float(self.delta_max_m) > 1e-3
+            and self.v_max_m_s is not None and float(self.v_max_m_s) > 1e-3
+            and (self.spool_radius_m is None or float(self.spool_radius_m) > 1e-4)
+        )
+
+    def validate_ready_for_flight(self):
+        if self.is_flight_calibrated() or bool(self.allow_uncalibrated_dry_run):
+            return
+        missing = []
+        if not self.calibrated:
+            missing.append('actuator.calibrated=true')
+        if self.delta_max_m is None:
+            missing.append('actuator.delta_max_m')
+        if self.v_max_m_s is None:
+            missing.append('actuator.v_max_m_s')
+        if self.spool_radius_m is None:
+            missing.append('actuator.spool_radius_m')
+        if self.empty_close_delta_m is None:
+            missing.append('actuator.empty_close_delta_m')
+        raise RuntimeError(
+            'Actuator stroke is NOT calibrated; refusing real-flight mission! '
+            f'Complete bench calibration and set: {", ".join(missing)} '
+            '(or set actuator.allow_uncalibrated_dry_run=true ONLY for bench dry-run without motor).'
+        )
+
     def resolve_kinematics(self) -> WinchKinematics:
         base = default_kinematics()
-        if self.delta_max_m is None and self.v_max_m_s is None:
-            return base
-        return WinchKinematics({
-            'delta_max_m': float(base.delta_max if self.delta_max_m is None else self.delta_max_m),
-            'v_max_m_s': float(base.v_max if self.v_max_m_s is None else self.v_max_m_s),
-            'coefficients': base.coefficients.tolist(),
-        })
+        return base.with_overrides(
+            delta_max_m=self.delta_max_m,
+            v_max_m_s=self.v_max_m_s,
+            origin_offset_body_m=self.origin_offset_body_m,
+        )
 
 
 @dataclass(frozen=True)
@@ -39,6 +71,7 @@ class ActuatorCommand:
     clamping: bool
     loaded: bool
     mode: str
+    phase_cmd: str = 'OPEN'  # 'OPEN', 'CLOSE', 'HOLD', or 'STOP'
 
 
 class ActuatorInterface:
@@ -48,25 +81,69 @@ class ActuatorInterface:
         self.config = ActuatorConfig() if config is None else config
         self.kinematics = self.config.resolve_kinematics()
 
+    def stop_command(self, measured_delta_m: float | None = None, *, hold_load: bool = False) -> ActuatorCommand:
+        delta = float(0.0 if measured_delta_m is None else np.clip(measured_delta_m, 0.0, self.kinematics.delta_max))
+        return ActuatorCommand(
+            delta_target_m=delta,
+            delta_dot_m_s=0.0,
+            gap_target_m=float(self.kinematics.gap_width(delta)),
+            clamping=bool(hold_load),
+            loaded=bool(hold_load),
+            mode=self.config.command_mode,
+            phase_cmd='HOLD' if hold_load else 'STOP',
+        )
+
     def compute_command(self, mission, elapsed_s: float, measured_delta_m: float | None = None,
-                        *, loaded: bool = False) -> ActuatorCommand:
+                        *, clamping: bool | None = None, loaded: bool = False,
+                        extra_lead_s: float = 0.0) -> ActuatorCommand:
         t = max(0.0, float(elapsed_s))
-        clamping = t >= float(mission.offset)
-        ref_delta, ref_rate = mission.sample_winch(t)
+        # Crucial fix: never authorize clamping at `mission.offset` (start of pickup approach)!
+        # Clamping is authorized either explicitly by the spatial+velocity grasp window,
+        # or (in offline dry-run) within `preclosure_lead_s` of `mission.grasp_time`.
+        if clamping is None:
+            is_clamping = bool(loaded) or (t >= float(mission.grasp_time) - self.config.preclosure_lead_s)
+        else:
+            is_clamping = bool(clamping) or bool(loaded)
+
+        lead_s = (self.config.preclosure_lead_s + max(0.0, float(extra_lead_s))) if (is_clamping and not loaded) else 0.0
+        query_t = t + lead_s
+        ref_delta, ref_rate = mission.sample_winch(query_t)
+        if not is_clamping:
+            # Enforce minimum entry opening before entering the grasp window in BOTH modes!
+            ref_delta = min(float(ref_delta), float(mission.open_delta))
+            if ref_delta >= float(mission.open_delta) - 1e-6:
+                ref_rate = min(float(ref_rate), 0.0)
+
         current_delta = float(ref_delta if measured_delta_m is None else measured_delta_m)
-        query_t = t + (self.config.preclosure_lead_s if (clamping and not loaded) else 0.0)
+        from .joint_optimizer import joint_winch_velocity
         vel_cmd = joint_winch_velocity(
             mission, query_t, current_delta, self.kinematics.v_max,
-            clamping=clamping, loaded=loaded,
+            clamping=is_clamping, loaded=loaded,
         )
         if self.config.command_mode == 'position':
             vel_cmd = float(np.clip(ref_rate, -self.kinematics.v_max, self.kinematics.v_max))
-        gap_target = float(self.kinematics.gap_width(ref_delta))
+            if loaded:
+                vel_cmd = max(vel_cmd, 0.0)
+
+        delta_target = float(np.clip(ref_delta, 0.0, self.kinematics.delta_max))
+        if loaded and measured_delta_m is not None:
+            # Never command opening while carrying payload
+            delta_target = max(delta_target, float(np.clip(measured_delta_m, 0.0, self.kinematics.delta_max)))
+
+        if loaded:
+            phase_cmd = 'HOLD'
+        elif is_clamping:
+            phase_cmd = 'CLOSE'
+        else:
+            phase_cmd = 'OPEN'
+
+        gap_target = float(self.kinematics.gap_width(delta_target))
         return ActuatorCommand(
-            delta_target_m=float(np.clip(ref_delta, 0.0, self.kinematics.delta_max)),
+            delta_target_m=delta_target,
             delta_dot_m_s=float(vel_cmd),
             gap_target_m=gap_target,
-            clamping=clamping,
+            clamping=is_clamping,
             loaded=bool(loaded),
             mode=self.config.command_mode,
+            phase_cmd=phase_cmd,
         )

@@ -28,13 +28,14 @@ NMPC_Ctrller_simple::NMPC_Ctrller_simple(double _ctrl_T,
     NLP_costR_w = _NLP_costR_w;
     NLP_costR_acc_z = _NLP_costR_acc_z;
     collective_acceleration_command = world_gravity_acc;
+    hover_thrust_ = std::max(0.05, std::min(0.95, _hover_thrust));
 
-    thr_est.Set_Estor(50, _hover_thrust);
+    thr_est.Set_Estor(50, hover_thrust_);
 
-    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0);          // wx[0..N-1]
-    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0);          // wy[0..N-1]
-    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0);          // wz[0..N-1]
-    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0);          // az[0..N-1]
+    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0.0);               // wx[0..N-1]
+    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0.0);               // wy[0..N-1]
+    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(0.0);               // wz[0..N-1]
+    for (int j = 0; j < NLP_predict_step; j++) NLP_initial_u0.push_back(world_gravity_acc); // az[0..N-1]
 
     /* states */
     casadi::SX p = casadi::SX::sym("p", 3);             // position in world frame 3*1
@@ -141,9 +142,11 @@ NMPC_Ctrller_simple::NMPC_Ctrller_simple(double _ctrl_T,
     std::string solver_name = "ipopt";
     casadi::Dict nlp_opts;
     nlp_opts["expand"] = true;
-    nlp_opts["ipopt.max_iter"] = 5000;
-    nlp_opts["ipopt.print_level"] = 5;
-    nlp_opts["print_time"] = 1;
+    nlp_opts["ipopt.sb"] = "yes";
+    nlp_opts["ipopt.max_iter"] = 80;
+    nlp_opts["ipopt.max_cpu_time"] = 0.015;
+    nlp_opts["ipopt.print_level"] = 0;
+    nlp_opts["print_time"] = 0;
     nlp_opts["ipopt.acceptable_tol"] = 1e-4;
     nlp_opts["ipopt.acceptable_obj_change_tol"] = 1e-4;
     nlp_opts["ipopt.acceptable_dual_inf_tol"] = 1e-4;
@@ -192,6 +195,7 @@ NMPC_Ctrller_simple& NMPC_Ctrller_simple::operator=(const NMPC_Ctrller_simple& o
         NLP_costR_w = other.NLP_costR_w; //
         NLP_costR_acc_z = other.NLP_costR_acc_z; //
         collective_acceleration_command = other.collective_acceleration_command;
+        hover_thrust_ = other.hover_thrust_;
         disturbance_observer = other.disturbance_observer;
     }
     return *this;
@@ -271,44 +275,49 @@ void NMPC_Ctrller_simple::optimal_solution(std::vector<double> _current_states,
         ROS_INFO_THROTTLE(2.0, "NMPC solve: %.1f ms  cost=%.4f", solve_time_ms, final_cost);
     }
 
-    //获取优化变量
+    //获取优化变量并校验有限性
     std::vector<double> cmd_control_all(NLP_result.at("x"));
+    for (double val : cmd_control_all)
+    {
+        if (!std::isfinite(val))
+        {
+            throw std::runtime_error("IPOPT returned non-finite decision variable");
+        }
+    }
     optimal_command = cmd_control_all;
-    // std::cout << "cmd_control_all: " << cmd_control_all << std::endl;
-    std::vector<double> cmd_control_wx, cmd_control_wy, cmd_control_wz, cmd_control_acc_z;
-    cmd_control_wx.assign(cmd_control_all.begin(), cmd_control_all.begin() + NLP_predict_step);
-    cmd_control_wy.assign(cmd_control_all.begin() + NLP_predict_step,
-                          cmd_control_all.begin() + 2 * NLP_predict_step);
-    cmd_control_wz.assign(cmd_control_all.begin() + 2 * NLP_predict_step,
-                          cmd_control_all.begin() + 3 * NLP_predict_step);
-    cmd_control_acc_z.assign(cmd_control_all.begin() + 3 * NLP_predict_step,
-                              cmd_control_all.begin() + 4 * NLP_predict_step);
+    std::vector<double> cmd_control_wx(
+        cmd_control_all.begin(), cmd_control_all.begin() + NLP_predict_step);
+    std::vector<double> cmd_control_wy(
+        cmd_control_all.begin() + NLP_predict_step,
+        cmd_control_all.begin() + 2 * NLP_predict_step);
+    std::vector<double> cmd_control_wz(
+        cmd_control_all.begin() + 2 * NLP_predict_step,
+        cmd_control_all.begin() + 3 * NLP_predict_step);
+    std::vector<double> cmd_control_acc_z(
+        cmd_control_all.begin() + 3 * NLP_predict_step,
+        cmd_control_all.begin() + 4 * NLP_predict_step);
 
-    //存储下一时刻最初优化解猜测
+    // 按预测时域前移一步存储下一时刻热启动初值 (u[1..N-1], u[N-1])
     std::vector<double> initial_guess;
-
-    for (int i = 0; i < NLP_predict_step; i++)
-    {
-        initial_guess.push_back(cmd_control_wx.at(i));
-    }
-    for (int i = 0; i < NLP_predict_step; i++)
-    {
-        initial_guess.push_back(cmd_control_wy.at(i));
-    }
-    for (int i = 0; i < NLP_predict_step; i++)
-    {
-        initial_guess.push_back(cmd_control_wz.at(i));
-    }
-    for (int i = 0; i < NLP_predict_step; i++)
-    {
-        initial_guess.push_back(cmd_control_acc_z.at(i));
-    }
-
+    initial_guess.reserve(static_cast<size_t>(4 * NLP_predict_step));
+    const auto append_shifted = [&](const std::vector<double> &seq) {
+        for (int i = 0; i < NLP_predict_step; ++i)
+        {
+            const int idx = std::min(i + 1, NLP_predict_step - 1);
+            initial_guess.push_back(seq.at(static_cast<size_t>(idx)));
+        }
+    };
+    append_shifted(cmd_control_wx);
+    append_shifted(cmd_control_wy);
+    append_shifted(cmd_control_wz);
+    append_shifted(cmd_control_acc_z);
     NLP_initial_u0 = initial_guess;
 
-    //控制序列的第一组作为当前控制量
+    // 控制序列的第一组作为当前控制量。
+    // 注意：绝不能将期望加速度指令喂给 ThrEst::LSE（会把期望加速度当作实测反馈吞掉推力阶跃）！
+    // 使用与仿真一致的标定悬停油门线性映射 thr_to_acc = g / hover_thrust，负载扰动由 NDOB 或 PPO 补偿。
     w_command << cmd_control_wx.front(), cmd_control_wy.front(), cmd_control_wz.front();
     collective_acceleration_command = cmd_control_acc_z.front();
-    acc_z_command = thr_est.LSE(collective_acceleration_command);
-    // std::cout << "acc_z_command: " << acc_z_command << std::endl;
+    const double thr_to_acc = world_gravity_acc / std::max(0.05, std::min(0.95, hover_thrust_));
+    acc_z_command = collective_acceleration_command / thr_to_acc;
 }

@@ -1,4 +1,6 @@
 """Body and gripper references for a forward, upright box grasp."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 import math
 import numpy as np

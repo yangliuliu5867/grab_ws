@@ -1,41 +1,45 @@
-cd ~
-cd lio
-bash start_lio.sh 
+# ============================================================
+# 双动捕 + M2006 电流判抓 实机启动流程 (grab_ws)
+# ============================================================
 
-
-roslaunch mavros px4.launch fcu_url:=/dev/ttyACM0:921600
-
+# 0) 编译工作空间
+cd ~/grab_ws
+catkin_make -DCMAKE_BUILD_TYPE=Release
 source devel/setup.bash
-roslaunch real_flight_bringup real_flight_step1.launch 
 
-cd ~
-cd catkin_ws
-source devel/setup.bash
-roslaunch fsm_ctrl swarm.launch
-
-~/bags/record_grasp_cmd5.sh
-
-
-source devel/setup.bash
-rosrun real_flight_bringup record_flight_waypoints.py
-
+# 1) 初始化 SocketCAN (大疆 C610 电调 1Mbps)
 sudo ip link set can0 down
 sudo ip link set can0 type can bitrate 1000000
 sudo ip link set can0 up
 
-cd ~
-conda activate yopo
-python motor.py 
+# 2) 启动 VRPN 动捕客户端 (替换现场动捕主机 IP，确保同时发布飞机与目标物 PoseStamped)
+roslaunch vrpn_client_ros sample.launch server:=192.168.1.100
 
+# 3) 启动 MAVROS 连接 PX4 飞控
+roslaunch mavros px4.launch fcu_url:=/dev/ttyACM0:921600
 
-cd ~
-cd lio/livox_ros_driver2/
-source devel/setup.bash 
-roslaunch livox_ros_driver2 msg_MID360.launch
+# 4) 启动实机双动捕抓取主链路 (默认纯 NMPC+NDOB；验证稳定后可加 enable_residual:=true 切换 NMPC+PPO)
+cd ~/grab_ws && source devel/setup.bash
+roslaunch grab_sim2real sim2real_grasp.launch \
+  localization_source:=mocap \
+  mocap_vehicle_topic:=/vrpn_client_node/drone/pose \
+  mocap_target_topic:=/vrpn_client_node/target_box/pose \
+  enable_residual:=false
 
+# 5) 地面未解锁时：将夹爪完全张开后执行 M2006 零位归零 (必须在解锁前完成！)
+rosservice call /grab_sim2real/zero_actuator
 
+# 6) 启动状态监控与 FSM 键盘指令终端 (检查动捕飞机、PX4 Local、动捕目标物、M2006 状态均正常)
+cd ~/grab_ws && source devel/setup.bash
+roslaunch fsm_ctrl swarm.launch localization_source:=mocap
 
-cd ~
-cd lio/Point-LIO/
-source devel/setup.bash 
-roslaunch point_lio mapping_mid360.launch
+# 7) 录包 (务必录下全链路关键话题)
+rosbag record -O grasp_exp \
+  /vrpn_client_node/drone/pose /vrpn_client_node/target_box/pose \
+  /mavros/vision_pose/pose /mavros/local_position/pose /mavros/local_position/velocity_local \
+  /mavros/imu/data /mavros/state /mavros/setpoint_raw/attitude /mavros/battery \
+  /grab_sim2real/target_pose /grab_sim2real/target_twist \
+  /grab_sim2real/actuator_cmd /grab_sim2real/actuator_state \
+  /grab_sim2real/grasp_detected /grab_sim2real/actuator_status \
+  /grab_sim2real/phase /grab_sim2real/loaded \
+  /position_command /position_command_horizon /nmpc_state /debugPx4ctrl /fsm_ctrl/command

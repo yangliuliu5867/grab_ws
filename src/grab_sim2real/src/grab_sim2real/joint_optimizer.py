@@ -1,4 +1,6 @@
 """Five-state minimum-jerk planning for position, spool travel and heading."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from functools import lru_cache
 from time import perf_counter

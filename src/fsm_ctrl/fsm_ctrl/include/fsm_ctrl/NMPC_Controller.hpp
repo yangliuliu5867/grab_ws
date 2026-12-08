@@ -49,6 +49,7 @@ class NMPC_Ctrller_simple
         Eigen::Vector3d w_command; //求解结果，最优角速度
         double acc_z_command; //求解结果，最优力
         double collective_acceleration_command; // NMPC原始总推力加速度
+        double hover_thrust_ = 0.47; // 标定悬停油门基线
         std::vector<double> optimal_command; //所有最优输出总集合
 
         ThrEst thr_est;

@@ -21,7 +21,9 @@ sensor_msgs::Imu latest_imu;
 sensor_msgs::BatteryState latest_battery;
 Eigen::Vector3d local_position = Eigen::Vector3d::Zero();
 Eigen::Vector3d local_velocity = Eigen::Vector3d::Zero();
+ros::Time local_pose_rx_stamp;
 ros::Time local_velocity_stamp;
+ros::Time local_velocity_rx_stamp;
 Eigen::Quaterniond local_attitude = Eigen::Quaterniond::Identity();
 quadrotor_msgs::PositionCommand planner_command;
 quadrotor_msgs::PositionCommandArray planner_horizon;
@@ -48,19 +50,45 @@ void StateCallback(const mavros_msgs::State::ConstPtr &message)
 
 void PoseCallback(const geometry_msgs::PoseStamped::ConstPtr &message)
 {
+    if (!std::isfinite(message->pose.position.x) ||
+        !std::isfinite(message->pose.position.y) ||
+        !std::isfinite(message->pose.position.z) ||
+        !std::isfinite(message->pose.orientation.w) ||
+        !std::isfinite(message->pose.orientation.x) ||
+        !std::isfinite(message->pose.orientation.y) ||
+        !std::isfinite(message->pose.orientation.z))
+    {
+        return;
+    }
+    const Eigen::Quaterniond q(
+        message->pose.orientation.w,
+        message->pose.orientation.x,
+        message->pose.orientation.y,
+        message->pose.orientation.z);
+    if (q.norm() < 1e-6)
+    {
+        return;
+    }
     local_position = Eigen::Vector3d(
         message->pose.position.x,
         message->pose.position.y,
         message->pose.position.z);
-    local_attitude = Eigen::Quaterniond(message->pose.orientation.w, message->pose.orientation.x, message->pose.orientation.y, message->pose.orientation.z);
-    local_attitude.normalize();
+    local_attitude = q.normalized();
+    local_pose_rx_stamp = ros::Time::now();
     has_local_pose = true;
 }
 
 void VelocityCallback(const geometry_msgs::TwistStamped::ConstPtr &message)
 {
+    if (!std::isfinite(message->twist.linear.x) ||
+        !std::isfinite(message->twist.linear.y) ||
+        !std::isfinite(message->twist.linear.z))
+    {
+        return;
+    }
     local_velocity = Eigen::Vector3d(message->twist.linear.x, message->twist.linear.y, message->twist.linear.z);
     local_velocity_stamp = message->header.stamp.isZero() ? ros::Time::now() : message->header.stamp;
+    local_velocity_rx_stamp = ros::Time::now();
     has_local_velocity = true;
 }
 
@@ -76,6 +104,14 @@ void BatteryCallback(const sensor_msgs::BatteryState::ConstPtr &message)
 
 void PlannerCommandCallback(const quadrotor_msgs::PositionCommand::ConstPtr &message)
 {
+    if (!std::isfinite(message->position.x) || !std::isfinite(message->position.y) || !std::isfinite(message->position.z) ||
+        !std::isfinite(message->velocity.x) || !std::isfinite(message->velocity.y) || !std::isfinite(message->velocity.z) ||
+        !std::isfinite(message->acceleration.x) || !std::isfinite(message->acceleration.y) || !std::isfinite(message->acceleration.z) ||
+        !std::isfinite(message->yaw) || !std::isfinite(message->yaw_dot))
+    {
+        ROS_WARN_THROTTLE(1.0, "Ignored non-finite PositionCommand");
+        return;
+    }
     planner_command = *message;
     planner_command_stamp = ros::Time::now();
     has_planner_command = true;
@@ -87,6 +123,22 @@ void PlannerHorizonCallback(const quadrotor_msgs::PositionCommandArray::ConstPtr
     {
         ROS_WARN_THROTTLE(1.0, "Ignored empty NMPC reference horizon");
         return;
+    }
+    if (!std::isfinite(message->dt) || message->dt <= 0.005 || message->dt > 0.25)
+    {
+        ROS_WARN_THROTTLE(1.0, "Ignored NMPC reference horizon with invalid dt=%.4f", message->dt);
+        return;
+    }
+    for (const auto &pt : message->points)
+    {
+        if (!std::isfinite(pt.position.x) || !std::isfinite(pt.position.y) || !std::isfinite(pt.position.z) ||
+            !std::isfinite(pt.velocity.x) || !std::isfinite(pt.velocity.y) || !std::isfinite(pt.velocity.z) ||
+            !std::isfinite(pt.acceleration.x) || !std::isfinite(pt.acceleration.y) || !std::isfinite(pt.acceleration.z) ||
+            !std::isfinite(pt.yaw) || !std::isfinite(pt.yaw_dot))
+        {
+            ROS_WARN_THROTTLE(1.0, "Ignored NMPC reference horizon containing non-finite point");
+            return;
+        }
     }
     planner_horizon = *message;
     planner_horizon_stamp = ros::Time::now();
@@ -270,10 +322,12 @@ int main(int argc, char **argv)
     double qpx = 1.0, qpy = 1.0, qpz = 1.0, qvx = 1.0, qvy = 1.0, qvz = 1.0;
     double qqx = 1.0, qqy = 1.0, qqz = 1.0, rwx = 1.0, rwy = 1.0, rwz = 1.0;
     double rthrust = 1.0, hover_thrust = 0.196;
-    double planner_command_timeout = 0.5;
+    double planner_command_timeout = 0.25;
+    double state_timeout = 0.25;
     double nmpc_gravity = 9.8015;
     double hover_x = 0.0, hover_y = 0.0, hover_z = 0.5, hover_yaw = 0.0;
     bool enable_xy_integral = true;
+    bool disable_xy_integral_on_track = true;
     double xy_integral_gain = 0.08;
     double xy_integral_limit = 0.10;
     double xy_integral_leak = 0.01;
@@ -287,12 +341,14 @@ int main(int argc, char **argv)
     private_node.param("nmpc_Rwx", rwx, rwx); private_node.param("nmpc_Rwy", rwy, rwy); private_node.param("nmpc_Rwz", rwz, rwz);
     private_node.param("nmpc_RtotalF", rthrust, rthrust); private_node.param("nmpc_hover_thrust", hover_thrust, hover_thrust);
     private_node.param("planner_command_timeout", planner_command_timeout, planner_command_timeout);
+    private_node.param("state_timeout", state_timeout, state_timeout);
     private_node.param("nmpc_gravity", nmpc_gravity, nmpc_gravity);
     private_node.param("nmpc_hover_x", hover_x, hover_x);
     private_node.param("nmpc_hover_y", hover_y, hover_y);
     private_node.param("nmpc_hover_z", hover_z, hover_z);
     private_node.param("nmpc_hover_yaw", hover_yaw, hover_yaw);
     private_node.param("nmpc_enable_xy_integral", enable_xy_integral, enable_xy_integral);
+    private_node.param("nmpc_disable_xy_integral_on_track", disable_xy_integral_on_track, disable_xy_integral_on_track);
     private_node.param("nmpc_xy_integral_gain", xy_integral_gain, xy_integral_gain);
     private_node.param("nmpc_xy_integral_limit", xy_integral_limit, xy_integral_limit);
     private_node.param("nmpc_xy_integral_leak", xy_integral_leak, xy_integral_leak);
@@ -402,9 +458,13 @@ int main(int argc, char **argv)
             publish_safe_attitude();
             return false;
         }
-        if (!has_local_pose || !has_local_velocity)
+        const ros::Time now_check = ros::Time::now();
+        const bool pose_fresh = has_local_pose && (now_check - local_pose_rx_stamp).toSec() <= state_timeout;
+        const bool vel_fresh = has_local_velocity && (now_check - local_velocity_rx_stamp).toSec() <= state_timeout;
+        if (!pose_fresh || !vel_fresh)
         {
-            ROS_WARN_THROTTLE(1.0, "NMPC is waiting for PX4 local pose and velocity");
+            ROS_WARN_THROTTLE(1.0, "NMPC waiting for fresh PX4 local pose/velocity (pose_fresh=%d, vel_fresh=%d)",
+                              static_cast<int>(pose_fresh), static_cast<int>(vel_fresh));
             publish_safe_attitude();
             return false;
         }
@@ -567,9 +627,14 @@ int main(int argc, char **argv)
                 hover_z),
             hover_yaw));
     };
-    const auto nmpc_planner_track = [&](const Eigen::Vector3d &fallback_hold_position) {
+    const auto nmpc_planner_track = [&](const Eigen::Vector3d &fallback_hold_position, double fallback_hold_yaw) {
+        if (disable_xy_integral_on_track)
+        {
+            xy_integral_correction.setZero();
+        }
         const bool horizon_is_fresh = has_planner_horizon &&
             planner_horizon.points.size() >= static_cast<size_t>(nmpc.getNLPPredictStep() + 1) &&
+            std::abs(planner_horizon.dt - nmpc.getNLPOnestepTime()) <= 1e-3 &&
             (ros::Time::now() - planner_horizon_stamp).toSec() <= planner_command_timeout;
         const bool command_is_fresh = has_planner_command &&
             (ros::Time::now() - planner_command_stamp).toSec() <= planner_command_timeout;
@@ -581,7 +646,7 @@ int main(int argc, char **argv)
                     fallback_hold_position.x() + xy_integral_correction.x(),
                     fallback_hold_position.y() + xy_integral_correction.y(),
                     fallback_hold_position.z()),
-                0.0));
+                fallback_hold_yaw));
             return;
         }
 
@@ -589,7 +654,15 @@ int main(int argc, char **argv)
         if (horizon_is_fresh)
         {
             const quadrotor_msgs::PositionCommand &first = planner_horizon.points.front();
-            update_xy_integral(Eigen::Vector2d(first.position.x, first.position.y));
+            if (!disable_xy_integral_on_track)
+            {
+                update_xy_integral(Eigen::Vector2d(first.position.x, first.position.y));
+            }
+
+            std::vector<Eigen::Quaterniond> horizon_attitudes;
+            std::vector<double> horizon_thrusts;
+            horizon_attitudes.reserve(static_cast<size_t>(nmpc.getNLPPredictStep() + 1));
+            horizon_thrusts.reserve(static_cast<size_t>(nmpc.getNLPPredictStep() + 1));
 
             for (int i = 0; i <= nmpc.getNLPPredictStep(); ++i)
             {
@@ -606,6 +679,8 @@ int main(int argc, char **argv)
                 Eigen::Quaterniond desired_attitude(
                     DiffFlat(thrust_acceleration, point.yaw));
                 desired_attitude.normalize();
+                horizon_attitudes.push_back(desired_attitude);
+                horizon_thrusts.push_back(thrust_acceleration.norm());
                 desired.insert(desired.end(), {
                     point.position.x + xy_integral_correction.x(),
                     point.position.y + xy_integral_correction.y(),
@@ -614,20 +689,25 @@ int main(int argc, char **argv)
                     desired_attitude.w(), desired_attitude.x(),
                     desired_attitude.y(), desired_attitude.z()});
             }
+            const double step_dt = std::max(1e-3, nmpc.getNLPOnestepTime());
             for (int i = 0; i < nmpc.getNLPPredictStep(); ++i)
             {
-                const quadrotor_msgs::PositionCommand &point =
-                    planner_horizon.points[static_cast<size_t>(i)];
-                Eigen::Vector3d thrust_acceleration(
-                    point.acceleration.x,
-                    point.acceleration.y,
-                    point.acceleration.z + nmpc_gravity);
-                if (thrust_acceleration.norm() < 1e-3)
+                Eigen::Quaterniond dq =
+                    horizon_attitudes[static_cast<size_t>(i)].conjugate() *
+                    horizon_attitudes[static_cast<size_t>(i + 1)];
+                if (dq.w() < 0.0)
                 {
-                    thrust_acceleration = Eigen::Vector3d(0.0, 0.0, nmpc_gravity);
+                    dq.coeffs() *= -1.0;
+                }
+                const Eigen::AngleAxisd rot_step(dq);
+                Eigen::Vector3d rate_ff = (rot_step.angle() / step_dt) * rot_step.axis();
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    rate_ff(axis) = std::max(-3.14, std::min(3.14, rate_ff(axis)));
                 }
                 desired.insert(desired.end(), {
-                    0.0, 0.0, point.yaw_dot, thrust_acceleration.norm()});
+                    rate_ff.x(), rate_ff.y(), rate_ff.z(),
+                    horizon_thrusts[static_cast<size_t>(i)]});
             }
             run_nmpc(desired);
             return;
@@ -637,7 +717,10 @@ int main(int argc, char **argv)
             planner_command.position.x,
             planner_command.position.y,
             planner_command.position.z);
-        update_xy_integral(p0.head<2>());
+        if (!disable_xy_integral_on_track)
+        {
+            update_xy_integral(p0.head<2>());
+        }
         const Eigen::Vector3d v0(
             planner_command.velocity.x,
             planner_command.velocity.y,
@@ -714,6 +797,7 @@ int main(int argc, char **argv)
     int trajectory_step = 0;
     int previous_command = 0;
     Eigen::Vector3d planner_fallback_hold = local_position;
+    double planner_fallback_yaw = 0.0;
 
     while (ros::ok())
     {
@@ -746,6 +830,7 @@ int main(int argc, char **argv)
             if (active_command == 5 || active_command == 6)
             {
                 planner_fallback_hold = local_position;
+                planner_fallback_yaw = QuatToEuler(local_attitude).z();
                 // A reference from the previous tracking session must not be reused
                 // while the bridge processes the new start trigger.
                 has_planner_command = false;
@@ -841,7 +926,7 @@ int main(int argc, char **argv)
                 offboard_mode,
                 arm_command,
                 last_request);
-            nmpc_planner_track(planner_fallback_hold);
+            nmpc_planner_track(planner_fallback_hold, planner_fallback_yaw);
             break;
 
         case 6:
@@ -853,12 +938,12 @@ int main(int argc, char **argv)
                 last_request);
             if (mission_mode == "multi")
             {
-                nmpc_planner_track(planner_fallback_hold);
+                nmpc_planner_track(planner_fallback_hold, planner_fallback_yaw);
             }
             else
             {
                 ROS_WARN_THROTTLE(2.0, "cmd 6 requires Mission.mode=multi; NMPC holds entry position");
-                nmpc_planner_track(planner_fallback_hold);
+                nmpc_planner_track(planner_fallback_hold, planner_fallback_yaw);
             }
             break;
 

@@ -16,7 +16,9 @@
 #include <mavros_msgs/State.h>
 #include <nav_msgs/Odometry.h>
 #include <ros/ros.h>
+#include <std_msgs/Bool.h>
 #include <std_msgs/Int32.h>
+#include <std_msgs/String.h>
 
 #include <ctrl_math/ctrl_math.hpp>
 

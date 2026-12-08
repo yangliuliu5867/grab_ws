@@ -1,18 +1,24 @@
 <?xml version="1.0"?>
 
 <launch>
+	<arg name="localization_source" default="mocap"/>
+	<arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose"/>
 	<arg name="lidar_odom_topic" default="/aft_mapped_to_init"/>
 	<arg name="selected_odom_topic" default="/visual_slam/odom"/>
 	<arg name="lidar_to_body_pitch_deg" default="-25.3"/>
+	<arg name="pose_timeout_s" default="0.25"/>
+	<arg name="config_file" default=""/>
 
 	<node pkg="fsm_ctrl" type="px4_estimator" name="px4_estimator" output="screen">
-
-		<!-- MID360 is pitched downward relative to the FCU body frame. -->
+		<rosparam if="$(eval arg('config_file') != '')" file="$(arg config_file)" command="load"/>
+		<param name="localization_source" value="$(arg localization_source)" type="string"/>
+		<!-- MID360 pitch compensation is only applied when localization_source == 'lidar'. -->
 		<param name="lidar_to_body_pitch_deg" value="$(arg lidar_to_body_pitch_deg)" type="double"/>
-		
+		<param name="pose_timeout_s" value="$(arg pose_timeout_s)" type="double"/>
+
+		<remap from="~mocap_pose" to="$(arg mocap_vehicle_topic)"/>
 		<remap from="~lidar_odom" to="$(arg lidar_odom_topic)"/>
 		<remap from="~odom_out" to="$(arg selected_odom_topic)"/>
-	
 	</node>
 
 </launch>

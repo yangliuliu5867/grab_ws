@@ -1,16 +1,23 @@
 """Pure-Python runtime logic for the ROS 1 Noetic sim2real nodes.
 
-Keeping planning, sampling, and CTBR residual gating decoupled from `rospy`
-allows full unit & integration testing in any Python environment.
+Keeping planning, closed-loop grasp state machine, 9-point NMPC horizon
+sampling, mocap target tracking, and CTBR residual gating decoupled from `rospy`
+allows full unit & integration testing in any Python 3.8+ environment.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
 
 from .actuator_interface import ActuatorCommand, ActuatorConfig, ActuatorInterface
+from .capture_dynamics import CaptureDynamics
 from .ctbr_residual import OBS_SIZE, RATE_LIMIT, load_policy, observation
-from .grasp_mission import GraspMission, plan_grasp_delivery
+from .planning import rotz
 from .thrust_residual import INCREMENT_LIMIT, THRUST_LIMIT
+
+HORIZON_POINTS = 9
+HORIZON_DT = 0.05
 
 
 def quaternion_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
@@ -25,6 +32,48 @@ def quaternion_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.
         [2.*(qx*qy + qz*qw),      1. - 2.*(qx*qx + qz*qz), 2.*(qy*qz - qx*qw)],
         [2.*(qx*qz - qy*qw),      2.*(qy*qz + qx*qw),      1. - 2.*(qx*qx + qy*qy)],
     ], dtype=float)
+
+
+def check_dynamic_grasp_window(
+    mission: GraspMission,
+    pos_world,
+    vel_world,
+    body_rot: np.ndarray,
+    delta_m: float,
+    kinematics,
+    *,
+    contact_speed_m_s: float = 0.40,
+    target_vel_world=(0.0, 0.0, 0.0),
+    body_gyro_rad_s=(0.0, 0.0, 0.0),
+    delta_dot_m_s: float = 0.0,
+) -> tuple[bool, np.ndarray, np.ndarray]:
+    """Check 3D relative jaw-tip position and relative velocity in the target frame."""
+    pos_w = np.asarray(pos_world, dtype=float)
+    vel_w = np.asarray(vel_world, dtype=float)
+    t_vel_w = np.asarray(target_vel_world, dtype=float)
+    gyro_b = np.asarray(body_gyro_rad_s, dtype=float)
+
+    target_rot = rotz(mission.yaw)
+    tip_body = kinematics.tip_center_body(delta_m)
+    tip_slope_body = kinematics.dtip_ddelta(delta_m).mean(axis=-2)
+
+    r_tip_w = body_rot @ tip_body
+    omega_w = body_rot @ gyro_b
+    v_tip_w = vel_w + np.cross(omega_w, r_tip_w) + (body_rot @ tip_slope_body) * float(delta_dot_m_s)
+
+    local_pos = target_rot.T @ (pos_w + r_tip_w - mission.grasp_center)
+    local_rel_vel = target_rot.T @ (v_tip_w - t_vel_w)
+
+    max_axial_speed = max(0.35, min(1.40, float(contact_speed_m_s) + 0.30))
+    in_window = (
+        -0.095 <= local_pos[0] <= 0.045
+        and abs(local_pos[1]) < 0.055
+        and abs(local_pos[2]) < 0.048
+        and -0.03 <= local_rel_vel[0] <= max_axial_speed
+        and abs(local_rel_vel[1]) < 0.22
+        and abs(local_rel_vel[2]) < 0.25
+    )
+    return bool(in_window), local_pos, local_rel_vel
 
 
 @dataclass(frozen=True)
@@ -43,24 +92,65 @@ class PlannerConfig:
     grip_stiffness: float = 300.0
     preload_force_n: float = 12.0
     flight_radius_m: float = 3.5
+    require_grasp_confirmation: bool = True
+    miss_window_timeout_s: float = 0.45
+    closure_timeout_s: float = 0.65
 
 
 class PlannerRuntime:
-    """Generates and samples obstacle-free 5D MINCO grasp-and-deliver plans."""
+    """Generates, certificates, and executes closed-loop 5D MINCO grasp missions."""
+
+    CRITICAL_VIOLATION_LIMITS = (
+        'table_clearance_m',
+        'winch_travel_m',
+        'winch_speed_m_s',
+        'minimum_thrust_m_s2',
+        'maximum_thrust_m_s2',
+        'approach_speed_m_s',
+    )
 
     def __init__(self, planner_cfg: PlannerConfig | None = None,
                  actuator_cfg: ActuatorConfig | None = None):
         self.cfg = PlannerConfig() if planner_cfg is None else planner_cfg
         self.actuator = ActuatorInterface(actuator_cfg)
         self.mission: GraspMission | None = None
+        self.reset_execution_state()
+
+    def reset_execution_state(self):
+        self.exec_phase = 'idle'
+        self.fail_reason = ''
+        self.fail_hold_pos: np.ndarray | None = None
+        self.fail_hold_yaw: float = 0.0
+        self.lift_bridge: MinimumJerk | None = None
+        self.lift_bridge_start_elapsed: float = 0.0
+        self.lift_bridge_join_mission_t: float = 0.0
+        self.time_shift_s: float = 0.0
+        self.confirmed_latch = False
+
+    def abort_mission(self, hold_pos=None, hold_yaw: float = 0.0, reason: str = 'aborted'):
+        self.mission = None
+        self.reset_execution_state()
+        if hold_pos is not None:
+            self.exec_phase = 'failed'
+            self.fail_reason = str(reason)
+            self.fail_hold_pos = np.asarray(hold_pos, dtype=float).copy()
+            self.fail_hold_yaw = float(hold_yaw)
 
     def plan(self, start_pos, start_vel, box_center, box_yaw: float,
              delivery_goal, *, initial_yaw: float | None = None,
-             obstacles=()) -> GraspMission:
+             delta0: float = 0.0, delta_dot0: float = 0.0,
+             obstacles=(), enforce_calibration: bool = False) -> GraspMission:
+        from .grasp_mission import plan_grasp_delivery
+        if enforce_calibration:
+            self.actuator.config.validate_ready_for_flight()
         obs_arr = np.asarray(obstacles, dtype=float)
         if obs_arr.size == 0:
             obs_arr = np.zeros((0, 2, 3), dtype=float)
-        self.mission = plan_grasp_delivery(
+        kin = self.actuator.kinematics
+        d0 = float(np.clip(delta0, 0.0, kin.delta_max))
+        dd0 = float(np.clip(delta_dot0, -kin.v_max, kin.v_max))
+
+        candidate = plan_grasp_delivery(
             np.asarray(start_pos, dtype=float),
             np.asarray(start_vel, dtype=float),
             np.asarray(box_center, dtype=float),
@@ -81,22 +171,35 @@ class PlannerRuntime:
             payload_mass=self.cfg.payload_mass_kg,
             vehicle_mass=self.cfg.vehicle_mass_kg,
             initial_yaw=initial_yaw,
-            kinematics=self.actuator.kinematics,
+            delta0=d0,
+            delta_dot0=dd0,
+            kinematics=kin,
             entry_gap_margin=self.actuator.config.entry_gap_margin_m,
             grip_compression=self.actuator.config.grip_compression_m,
             yaw_rate_limit=self.cfg.yaw_rate_limit_rad_s,
         )
+        violations = candidate.pickup.constraint_violations or {}
+        bad = {k: violations[k] for k in self.CRITICAL_VIOLATION_LIMITS if violations.get(k, 0.0) >= 1e-3}
+        if bad:
+            raise ValueError(f'5D MINCO plan failed safety certificate: {bad}')
+
+        self.mission = candidate
+        self.reset_execution_state()
+        self.exec_phase = 'approach'
         return self.mission
 
     def sample_step(self, elapsed_s: float, measured_delta_m: float | None = None,
                     *, loaded_override: bool | None = None):
+        """Nominal open-loop sampler (kept for offline verification and unit tests)."""
         if self.mission is None:
             raise RuntimeError('No active GraspMission planned')
         t = float(np.clip(elapsed_s, 0.0, self.mission.end_time))
-        pos, vel, acc, yaw, yaw_rate = self.mission.execution_sample(t, lift_allowed=True)
         loaded = (t >= self.mission.firm_time) if loaded_override is None else bool(loaded_override)
+        lift_allowed = bool(loaded) or (not self.cfg.require_grasp_confirmation) or (loaded_override is None)
+        pos, vel, acc, yaw, yaw_rate = self.mission.execution_sample(t, lift_allowed=lift_allowed)
+        clamping = bool(loaded) or (t >= self.mission.grasp_time - self.actuator.config.preclosure_lead_s)
         actuator_cmd: ActuatorCommand = self.actuator.compute_command(
-            self.mission, t, measured_delta_m, loaded=loaded,
+            self.mission, t, measured_delta_m, clamping=clamping, loaded=loaded,
         )
         if t < self.mission.offset:
             phase = 'approach'
@@ -117,6 +220,201 @@ class PlannerRuntime:
         }
         return cmd, actuator_cmd
 
+    def _build_lift_bridge(self, elapsed_s: float, pos_now, vel_now):
+        """Construct a smooth C2 minimum-jerk bridge from current state into loaded climb."""
+        from .minco import MinimumJerk
+        assert self.mission is not None
+        p0, v0, a0, _, _ = self.mission.execution_sample(elapsed_s, lift_allowed=False)
+        # Blend lightly toward measured position/velocity if close, avoiding huge attitude snaps
+        if pos_now is not None and np.linalg.norm(np.asarray(pos_now) - p0) < 0.25:
+            p0 = np.asarray(pos_now, dtype=float)
+            v0 = np.asarray(vel_now, dtype=float)
+            a0 = np.zeros(3, dtype=float)
+
+        bridge_duration = 0.65
+        join_t = min(self.mission.end_time, max(self.mission.firm_time + bridge_duration, elapsed_s + bridge_duration))
+        p1, v1, a1, _, _ = self.mission.execution_sample(join_t, lift_allowed=True)
+        if join_t <= self.mission.firm_time + 1e-3 or np.linalg.norm(p1 - p0) < 1e-4:
+            self.lift_bridge = None
+            self.time_shift_s = self.mission.firm_time - elapsed_s
+            return
+        self.lift_bridge = MinimumJerk(
+            np.vstack((p0, p1)),
+            [bridge_duration],
+            start_velocity=v0,
+            start_acceleration=a0,
+            end_velocity=v1,
+            end_acceleration=a1,
+        )
+        self.lift_bridge_start_elapsed = float(elapsed_s)
+        self.lift_bridge_join_mission_t = float(join_t)
+        self.time_shift_s = float(join_t - (elapsed_s + bridge_duration))
+
+    def _sample_active_reference(self, query_elapsed_s: float, *, lift_allowed: bool):
+        if self.exec_phase == 'failed' or self.mission is None:
+            hold_p = np.zeros(3, dtype=float) if self.fail_hold_pos is None else self.fail_hold_pos
+            return hold_p.copy(), np.zeros(3, dtype=float), np.zeros(3, dtype=float), float(self.fail_hold_yaw), 0.0
+
+        t_q = max(0.0, float(query_elapsed_s))
+        if lift_allowed and self.lift_bridge is not None:
+            bridge_dt = float(self.lift_bridge.knots[-1])
+            local_bt = t_q - self.lift_bridge_start_elapsed
+            if 0.0 <= local_bt < bridge_dt:
+                bp, bv, ba = self.lift_bridge(local_bt)
+                return np.asarray(bp, dtype=float), np.asarray(bv, dtype=float), np.asarray(ba, dtype=float), float(self.mission.yaw), 0.0
+
+        mission_t = float(np.clip(t_q + (self.time_shift_s if lift_allowed else 0.0), 0.0, self.mission.end_time))
+        p, v, a, yaw, yd = self.mission.execution_sample(mission_t, lift_allowed=lift_allowed)
+        return np.asarray(p, dtype=float), np.asarray(v, dtype=float), np.asarray(a, dtype=float), float(yaw), float(yd)
+
+    def sample_horizon(self, elapsed_s: float, *, lift_allowed: bool,
+                       n_points: int = HORIZON_POINTS, dt: float = HORIZON_DT) -> np.ndarray:
+        """Sample synchronized 9-point NMPC reference horizon `[x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot]`."""
+        rows = []
+        for k in range(int(n_points)):
+            p, v, a, yaw, yd = self._sample_active_reference(float(elapsed_s) + k * float(dt), lift_allowed=lift_allowed)
+            rows.append(np.r_[p, v, a, yaw, yd])
+        arr = np.asarray(rows, dtype=float)
+        if arr.shape != (int(n_points), 11) or not np.all(np.isfinite(arr)):
+            raise RuntimeError('Generated non-finite NMPC reference horizon')
+        return arr
+
+    def step_closed_loop(
+        self,
+        *,
+        elapsed_s: float,
+        pos_world,
+        vel_world,
+        quat_xyzw,
+        gyro_body=(0.0, 0.0, 0.0),
+        target_vel_world=(0.0, 0.0, 0.0),
+        measured_delta_m: float | None = None,
+        measured_delta_dot_m_s: float = 0.0,
+        grasp_confirmed: bool = False,
+        actuator_empty_limit: bool = False,
+        actuator_load_lost: bool = False,
+        actuator_fault: bool = False,
+    ):
+        """Closed-loop dynamic grasp supervisor + synchronized 9-point horizon & actuator command."""
+        if self.mission is None and self.exec_phase != 'failed':
+            raise RuntimeError('No active GraspMission planned')
+
+        pos_w = np.asarray(pos_world, dtype=float)
+        vel_w = np.asarray(vel_world, dtype=float)
+        rot_wb = quaternion_to_rotation_matrix(*quat_xyzw)
+        yaw_now = float(np.arctan2(rot_wb[1, 0], rot_wb[0, 0]))
+        t = max(0.0, float(elapsed_s))
+
+        if actuator_fault and self.exec_phase != 'failed':
+            self.exec_phase = 'failed'
+            self.fail_reason = 'actuator_fault'
+            self.fail_hold_pos = pos_w.copy()
+            self.fail_hold_yaw = yaw_now
+
+        closure_lead_s = 0.0
+        if self.mission is not None and self.exec_phase != 'failed':
+            delta_now = float(0.0 if measured_delta_m is None else measured_delta_m)
+            in_window, _, local_rel_vel = check_dynamic_grasp_window(
+                self.mission,
+                pos_w,
+                vel_w,
+                rot_wb,
+                delta_now,
+                self.actuator.kinematics,
+                contact_speed_m_s=self.cfg.grasp_speed_m_s,
+                target_vel_world=target_vel_world,
+                body_gyro_rad_s=gyro_body,
+                delta_dot_m_s=measured_delta_dot_m_s,
+            )
+            capture = CaptureDynamics(
+                self.cfg.payload_mass_kg,
+                self.cfg.grasp_speed_m_s,
+                self.cfg.grip_friction,
+                self.cfg.grip_stiffness,
+            )
+            closure_lead_s = float(capture.lead(max(0.0, float(local_rel_vel[0])), self.cfg.grasp_speed_m_s))
+            time_gate = t >= (self.mission.grasp_time - 0.22 - closure_lead_s)
+
+            if self.exec_phase == 'approach':
+                if time_gate and in_window:
+                    self.exec_phase = 'closing'
+                elif t > self.mission.grasp_time + self.cfg.miss_window_timeout_s:
+                    self.exec_phase = 'failed'
+                    self.fail_reason = 'missed_grasp_window'
+                    self.fail_hold_pos = pos_w.copy()
+                    self.fail_hold_yaw = yaw_now
+
+            if self.exec_phase in ('closing', 'contact_confirm'):
+                if t >= self.mission.firm_time and self.exec_phase == 'closing':
+                    self.exec_phase = 'contact_confirm'
+
+                effective_confirmed = bool(grasp_confirmed) or (
+                    not self.cfg.require_grasp_confirmation and t >= self.mission.firm_time
+                )
+                if actuator_empty_limit:
+                    self.exec_phase = 'failed'
+                    self.fail_reason = 'empty_stroke_limit_missed_object'
+                    self.fail_hold_pos = pos_w.copy()
+                    self.fail_hold_yaw = yaw_now
+                elif effective_confirmed:
+                    self.confirmed_latch = True
+                    self._build_lift_bridge(t, pos_w, vel_w)
+                    self.exec_phase = 'lift'
+                elif t > self.mission.firm_time + self.cfg.closure_timeout_s:
+                    self.exec_phase = 'failed'
+                    self.fail_reason = 'grasp_confirmation_timeout'
+                    self.fail_hold_pos = pos_w.copy()
+                    self.fail_hold_yaw = yaw_now
+
+            elif self.exec_phase in ('lift', 'transfer', 'delivery_hold'):
+                if self.cfg.require_grasp_confirmation and actuator_load_lost:
+                    self.confirmed_latch = False
+                    self.exec_phase = 'failed'
+                    self.fail_reason = 'load_lost_in_flight'
+                    self.fail_hold_pos = pos_w.copy()
+                    self.fail_hold_yaw = yaw_now
+                else:
+                    mission_t = t + self.time_shift_s
+                    if mission_t >= self.mission.end_time:
+                        self.exec_phase = 'delivery_hold'
+                    elif mission_t >= self.mission.transfer_time:
+                        self.exec_phase = 'transfer'
+                    else:
+                        self.exec_phase = 'lift'
+
+        lift_allowed = self.exec_phase in ('lift', 'transfer', 'delivery_hold')
+        horizon = self.sample_horizon(t, lift_allowed=lift_allowed)
+        row0 = horizon[0]
+
+        if self.exec_phase == 'failed' or self.mission is None:
+            act_cmd = self.actuator.stop_command(measured_delta_m, hold_load=self.confirmed_latch)
+            finished = False
+        else:
+            clamping = self.exec_phase in ('closing', 'contact_confirm', 'lift', 'transfer', 'delivery_hold')
+            mission_t = float(np.clip(t + (self.time_shift_s if lift_allowed else 0.0), 0.0, self.mission.end_time))
+            act_cmd = self.actuator.compute_command(
+                self.mission,
+                mission_t,
+                measured_delta_m,
+                clamping=clamping,
+                loaded=self.confirmed_latch,
+                extra_lead_s=closure_lead_s,
+            )
+            finished = (self.exec_phase == 'delivery_hold')
+
+        cmd = {
+            'position': row0[:3].copy(),
+            'velocity': row0[3:6].copy(),
+            'acceleration': row0[6:9].copy(),
+            'yaw': float(row0[9]),
+            'yaw_dot': float(row0[10]),
+            'phase': self.exec_phase,
+            'fail_reason': self.fail_reason,
+            'loaded': bool(self.confirmed_latch),
+            'finished': bool(finished),
+        }
+        return cmd, horizon, act_cmd
+
 
 @dataclass(frozen=True)
 class ResidualBridgeConfig:
@@ -126,25 +424,35 @@ class ResidualBridgeConfig:
     gravity: float = 9.8015
     min_throttle: float = 0.05
     max_throttle: float = 0.90
-    rate_limit_rad_s: tuple = (-6.0, 6.0)
+    rate_limit_rad_s: tuple = (-3.14, 3.14)
     obs_timeout_s: float = 0.15
     enabled: bool = False
 
 
 class ResidualBridgeRuntime:
-    """Safety-gated 4-channel CTBR PPO residual wrapper over ROS 1 NMPC output."""
+    """Safety-gated 4-channel CTBR PPO residual wrapper over ROS 1 NMPC output.
+
+    When `cfg.enabled` is `False`, TorchScript loading is skipped entirely so
+    pure-NMPC flight has zero dependency on `torch`.
+    """
 
     def __init__(self, cfg: ResidualBridgeConfig):
         self.cfg = cfg
         self.thr_to_acc = float(cfg.gravity) / float(cfg.hover_thrust)
-        self.predict = load_policy(Path(cfg.checkpoint_path), float(cfg.control_dt_s))
+        self.predict = (
+            load_policy(Path(cfg.checkpoint_path), float(cfg.control_dt_s))
+            if cfg.enabled else None
+        )
+        self.previous_baseline = np.array([float(cfg.gravity), 0.0, 0.0, 0.0], dtype=float)
         self.previous_residual = np.zeros(4, dtype=float)
         self.previous_velocity = None
         self.previous_vel_time = None
         self.world_acc = np.zeros(3, dtype=float)
 
     def reset(self):
-        self.predict.reset()
+        if self.predict is not None:
+            self.predict.reset()
+        self.previous_baseline = np.array([float(self.cfg.gravity), 0.0, 0.0, 0.0], dtype=float)
         self.previous_residual = np.zeros(4, dtype=float)
         self.previous_velocity = None
         self.previous_vel_time = None
@@ -156,7 +464,7 @@ class ResidualBridgeRuntime:
             dt = stamp_s - self.previous_vel_time
             if 1e-4 < dt < 0.25 and np.all(np.isfinite(v)):
                 raw_acc = (v - self.previous_velocity) / dt
-                self.world_acc = 0.6 * self.world_acc + 0.4 * raw_acc
+                self.world_acc = 0.5 * self.world_acc + 0.5 * raw_acc
         self.previous_velocity = v.copy()
         self.previous_vel_time = float(stamp_s)
 
@@ -167,6 +475,7 @@ class ResidualBridgeRuntime:
         base_rates = np.asarray(baseline_rates, dtype=float)
         gate_ok = (
             self.cfg.enabled
+            and self.predict is not None
             and armed
             and offboard
             and int(fsm_cmd) in (5, 6)
@@ -175,21 +484,24 @@ class ResidualBridgeRuntime:
             and np.all(np.isfinite(base_rates))
         )
         if not gate_ok:
-            self.predict.reset()
+            if self.predict is not None:
+                self.predict.reset()
+            self.previous_baseline = np.array([float(self.cfg.gravity), 0.0, 0.0, 0.0], dtype=float)
             self.previous_residual = np.zeros(4, dtype=float)
             return base_throttle, base_rates, False
 
         try:
             rot = quaternion_to_rotation_matrix(*quat_xyzw)
             baseline_acc = base_throttle * self.thr_to_acc
-            baseline_vec = np.r_[baseline_acc, base_rates]
+            # Match simulation JointNode (`joint_node.py:559-564`): pass previous tick's
+            # uncompensated baseline into `observation()`, then record current baseline.
             feat26 = observation(
                 np.asarray(pos, dtype=float),
                 np.asarray(vel, dtype=float),
                 rot,
                 np.asarray(gyro, dtype=float),
                 reference,
-                baseline_vec,
+                self.previous_baseline,
                 self.previous_residual,
                 self.world_acc,
                 bool(loaded),
@@ -197,6 +509,7 @@ class ResidualBridgeRuntime:
             if feat26.shape != (OBS_SIZE,) or not np.all(np.isfinite(feat26)):
                 raise ValueError('Nonfinite CTBR observation')
             action = np.clip(np.asarray(self.predict(feat26), dtype=float), -1.0, 1.0)
+            self.previous_baseline = np.r_[baseline_acc, base_rates]
             thrust_corr = float(np.clip(
                 self.previous_residual[0] + INCREMENT_LIMIT * action[0],
                 -THRUST_LIMIT, THRUST_LIMIT,
@@ -213,6 +526,7 @@ class ResidualBridgeRuntime:
             return throttle, rates_cmd, True
         except (ValueError, RuntimeError):
             self.predict.reset()
+            self.previous_baseline = np.array([float(self.cfg.gravity), 0.0, 0.0, 0.0], dtype=float)
             self.previous_residual = np.zeros(4, dtype=float)
             return base_throttle, base_rates, False
 
@@ -227,20 +541,24 @@ class MocapTargetConfig:
     mocap_to_odom_yaw_rad: float = 0.0
     marker_to_box_offset_body_m: tuple = (0.0, 0.0, 0.0)
     ema_alpha: float = 0.35
+    vel_ema_alpha: float = 0.25
     max_jump_m: float = 0.30
+    reacquire_after_rejects: int = 5
     timeout_s: float = 0.25
 
 
 class MocapTargetTracker:
-    """Transforms and filters mocap target poses into the vehicle odom frame."""
+    """Transforms and filters mocap target poses and velocities into the world/odom frame."""
 
     def __init__(self, cfg: MocapTargetConfig | None = None):
         self.cfg = MocapTargetConfig() if cfg is None else cfg
         self.t_xyz = np.asarray(self.cfg.mocap_to_odom_xyz, dtype=float)
         self.t_yaw = float(self.cfg.mocap_to_odom_yaw_rad)
-        self.filtered_pos = None
-        self.filtered_yaw = None
-        self.last_stamp_s = None
+        self.filtered_pos: np.ndarray | None = None
+        self.filtered_yaw: float | None = None
+        self.filtered_vel = np.zeros(3, dtype=float)
+        self.last_stamp_s: float | None = None
+        self._consecutive_rejects = 0
 
     def align_from_vehicle_poses(self, vehicle_odom_pos, vehicle_odom_yaw: float,
                                  vehicle_mocap_pos, vehicle_mocap_yaw: float):
@@ -252,12 +570,34 @@ class MocapTargetTracker:
         self.t_xyz = np.asarray(vehicle_odom_pos, dtype=float) - rot @ np.asarray(vehicle_mocap_pos, dtype=float)
         self.filtered_pos = None
         self.filtered_yaw = None
+        self.filtered_vel = np.zeros(3, dtype=float)
+        self._consecutive_rejects = 0
+        return self.t_xyz.copy(), self.t_yaw
+
+    def align_from_pose_batches(self, odom_positions, odom_yaws, mocap_positions, mocap_yaws):
+        """Multi-sample circular-mean yaw + translation alignment to suppress single-frame jitter."""
+        o_pos = np.mean(np.asarray(odom_positions, dtype=float), axis=0)
+        m_pos = np.mean(np.asarray(mocap_positions, dtype=float), axis=0)
+        dyaws = np.asarray(odom_yaws, dtype=float) - np.asarray(mocap_yaws, dtype=float)
+        mean_dyaw = float(np.arctan2(np.mean(np.sin(dyaws)), np.mean(np.cos(dyaws))))
+        c, s = np.cos(mean_dyaw), np.sin(mean_dyaw)
+        rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+        self.t_yaw = mean_dyaw
+        self.t_xyz = o_pos - rot @ m_pos
+        self.filtered_pos = None
+        self.filtered_yaw = None
+        self.filtered_vel = np.zeros(3, dtype=float)
+        self._consecutive_rejects = 0
         return self.t_xyz.copy(), self.t_yaw
 
     def update(self, mocap_pos, mocap_quat_xyzw, stamp_s: float):
         pos_m = np.asarray(mocap_pos, dtype=float)
-        if not np.all(np.isfinite(pos_m)):
-            raise ValueError('Nonfinite mocap position')
+        if not np.all(np.isfinite(pos_m)) or not np.isfinite(stamp_s):
+            raise ValueError('Nonfinite mocap position or timestamp')
+        if self.last_stamp_s is not None and float(stamp_s) < self.last_stamp_s:
+            # Non-monotonic packet: reject without corrupting filter
+            return self.filtered_pos.copy(), float(self.filtered_yaw), False
+
         rot_m = quaternion_to_rotation_matrix(*mocap_quat_xyzw)
         box_m = pos_m + rot_m @ np.asarray(self.cfg.marker_to_box_offset_body_m, dtype=float)
         yaw_m = float(np.arctan2(rot_m[1, 0], rot_m[0, 0]))
@@ -270,14 +610,39 @@ class MocapTargetTracker:
         if self.filtered_pos is None:
             self.filtered_pos = pos_odom
             self.filtered_yaw = yaw_odom
+            self.filtered_vel = np.zeros(3, dtype=float)
+            self._consecutive_rejects = 0
         else:
-            if np.linalg.norm(pos_odom - self.filtered_pos) > self.cfg.max_jump_m:
-                return self.filtered_pos.copy(), self.filtered_yaw, False
+            jump = float(np.linalg.norm(pos_odom - self.filtered_pos))
+            if jump > self.cfg.max_jump_m:
+                self._consecutive_rejects += 1
+                if (
+                    self.cfg.reacquire_after_rejects > 0
+                    and self._consecutive_rejects >= self.cfg.reacquire_after_rejects
+                ):
+                    # Box was genuinely repositioned on table; re-initialize filter cleanly
+                    self.filtered_pos = pos_odom
+                    self.filtered_yaw = yaw_odom
+                    self.filtered_vel = np.zeros(3, dtype=float)
+                    self._consecutive_rejects = 0
+                    self.last_stamp_s = float(stamp_s)
+                    return self.filtered_pos.copy(), float(self.filtered_yaw), True
+                return self.filtered_pos.copy(), float(self.filtered_yaw), False
+
+            self._consecutive_rejects = 0
+            prev_pos = self.filtered_pos.copy()
             a = float(np.clip(self.cfg.ema_alpha, 0.05, 1.0))
             self.filtered_pos = (1.0 - a) * self.filtered_pos + a * pos_odom
-            self.filtered_yaw = _wrap_angle(self.filtered_yaw + a * _wrap_angle(yaw_odom - self.filtered_yaw))
+            self.filtered_yaw = _wrap_angle(float(self.filtered_yaw) + a * _wrap_angle(yaw_odom - float(self.filtered_yaw)))
+            if self.last_stamp_s is not None:
+                dt = float(stamp_s) - self.last_stamp_s
+                if 1e-4 < dt < 0.25:
+                    raw_vel = np.clip((self.filtered_pos - prev_pos) / dt, -3.0, 3.0)
+                    av = float(np.clip(self.cfg.vel_ema_alpha, 0.05, 1.0))
+                    self.filtered_vel = (1.0 - av) * self.filtered_vel + av * raw_vel
+
         self.last_stamp_s = float(stamp_s)
-        return self.filtered_pos.copy(), self.filtered_yaw, True
+        return self.filtered_pos.copy(), float(self.filtered_yaw), True
 
     def is_fresh(self, now_s: float) -> bool:
         return self.last_stamp_s is not None and (float(now_s) - self.last_stamp_s) <= self.cfg.timeout_s
