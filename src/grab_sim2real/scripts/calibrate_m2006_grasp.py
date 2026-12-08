@@ -127,7 +127,7 @@ class M2006Recorder:
         self.recv_thread = None
         self.lock = threading.Lock()
 
-        self.speed_pid = PID(kp=15.0, ki=0.2, kd=0.0, output_limit=MAX_CURRENT_CMD, integral_limit=3000)
+        self.speed_pid = PID(kp=35.0, ki=0.5, kd=0.0, output_limit=MAX_CURRENT_CMD, integral_limit=3000)
         self.position_pid = PID(kp=140.0, ki=0.0, kd=1.0, output_limit=MAX_SPEED_RPM)
 
     def open(self):

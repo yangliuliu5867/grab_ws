@@ -57,8 +57,8 @@ actuator:
   grip_compression_m: 0.008
   pos_kp: 80.0
   pos_kd: 1.0
-  speed_kp: 8.0
-  speed_ki: 0.2
+  speed_kp: 30.0
+  speed_ki: 0.5
   # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-09 bench log)
   current_grasp:
     lpf_cutoff_hz: 15.0
