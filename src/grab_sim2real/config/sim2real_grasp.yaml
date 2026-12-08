@@ -33,20 +33,20 @@ preload_force_n: 12.0
 flight_radius_m: 3.5
 
 # Actuator / Winch interface (DJI M2006 + C610 over SocketCAN)
-# Bench-calibrated on 2026-12-08 from unloaded (18:47:20, full close 670.7 deg) & loaded (18:48:24, clamp 450.5~481.9 deg) logs.
+# Bench-calibrated on 2026-12-09 from unloaded (00:49:47, full close 793.0 deg) & loaded (18:48:24) logs.
 actuator:
   motor_type: "dji_m2006_c610"
   can_interface: "can0"
   motor_id: 1
   gear_ratio: 36.0
-  direction: 1                         # Verified: +deg (+0 -> +670.7 deg) closes jaws, +current_raw applies closing torque
+  direction: 1                         # Verified: +deg (+0 -> +793.0 deg) closes jaws, +current_raw applies closing torque
   calibrated: true                     # Bench angle-current curve calibrated (1.0 s full stroke => v_max = 0.1768 m/s)
   allow_uncalibrated_dry_run: false
   dry_run_sim: false
   auto_zero_on_first_feedback: false   # Call `rosservice call /grab_sim2real/zero_actuator` with jaws fully open before arming!
-  spool_radius_m: 0.015103             # 0.1768 m / (670.736 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
+  spool_radius_m: 0.012773             # 0.1768 m / (793.0 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
   delta_max_m: 0.1768                  # Full calibrated travel [m]
-  empty_close_delta_m: 0.1768          # Empty end-stop at +670.7 deg [m]
+  empty_close_delta_m: 0.1768          # Empty end-stop at +793.0 deg [m]
   v_max_m_s: 0.1768                    # Bench-measured 1.0 s full open->close speed [m/s]
   # Vector from FCU/mocap body origin B to `lidar_imu` origin L (where joint_opt_winch_calibration.json was calibrated)
   origin_offset_body_m: [0.0, 0.0, 0.0]  # TODO: measure [dx, dy, dz] from FCU control origin to lidar_imu in mocap mode
@@ -58,14 +58,14 @@ actuator:
   pos_kd: 1.0
   speed_kp: 8.0
   speed_ki: 0.2
-  # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-08 bench logs)
+  # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-09 bench log)
   current_grasp:
     lpf_cutoff_hz: 15.0
     coulomb_friction_amp: 0.25
     viscous_amp_per_m_s: 0.80
     # Real measured empty tensegrity elastic current I_empty(pos_deg):
-    empty_baseline_deg_knots: [0.0, 100.0, 252.9, 434.4, 670.7]
-    empty_baseline_amp_knots: [0.05, 0.48, 0.56, 0.82, 1.93]
+    empty_baseline_deg_knots: [0.0, 184.3, 362.5, 534.5, 793.0]
+    empty_baseline_amp_knots: [0.01, 0.19, 0.51, 0.78, 1.33]
     startup_blanking_s: 0.07
     contact_current_thresh_amp: 0.70   # Net residual delta_I = I_fb - I_empty(pos) >= 0.70 A (object-width agnostic!)
     min_absolute_current_amp: 1.05     # Supports wide objects clamped early (~120..200 deg) up to narrow (~625 deg)
