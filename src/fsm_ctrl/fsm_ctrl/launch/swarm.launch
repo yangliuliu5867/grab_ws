@@ -17,6 +17,8 @@
   <arg name="lidar_to_body_pitch_deg" default="-25.3" />
   <arg name="udp_ip" default="127.0.0.1" />
   <arg name="udp_port" default="12001" />
+  <!-- 状态界面刷新频率 (Hz)。 -->
+  <arg name="pose_info_rate" default="10.0" />
 
   <include if="$(arg start_estimator)" file="$(find fsm_ctrl)/launch/px4_estimator.launch">
     <arg name="pose_source" value="$(arg selected_pose_source)" />
@@ -32,6 +34,6 @@
     <param name="lidar_odom_topic" value="$(arg lidar_odom_topic)" />
     <param name="udp_ip" value="$(arg udp_ip)" />
     <param name="udp_port" value="$(arg udp_port)" />
-    <param name="pose_info_rate" value="5.0" />
+    <param name="pose_info_rate" value="$(arg pose_info_rate)" type="double" />
   </node>
 </launch>
