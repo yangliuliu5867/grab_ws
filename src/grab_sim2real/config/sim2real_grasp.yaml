@@ -66,15 +66,15 @@ actuator:
     empty_baseline_deg_knots: [0.0, 100.0, 252.9, 434.4, 670.7]
     empty_baseline_amp_knots: [0.05, 0.48, 0.56, 0.82, 1.93]
     startup_blanking_s: 0.07
-    contact_current_thresh_amp: 0.70   # Net residual delta_I = I_fb - I_empty(pos) >= 0.70 A (loaded measured +1.11 ~ +1.24 A; empty <= +0.25 A)
-    min_absolute_current_amp: 1.45     # Absolute filtered current >= 1.45 A (loaded measured 2.00 ~ 2.28 A)
+    contact_current_thresh_amp: 0.70   # Net residual delta_I = I_fb - I_empty(pos) >= 0.70 A (object-width agnostic!)
+    min_absolute_current_amp: 1.05     # Supports wide objects clamped early (~120..200 deg) up to narrow (~625 deg)
     release_current_hysteresis_amp: 0.45
     stall_speed_thresh_m_s: 0.035
-    contact_delta_min_m: 0.068         # >= ~258 deg (avoids early approach region)
-    empty_stroke_margin_m: 0.022       # Reject > ~587 deg (loaded stops at 450~482 deg; empty reaches 671 deg -> 189 deg safety margin!)
+    contact_delta_min_m: 0.015         # >= ~57 deg (supports wide objects up to ~19 cm)
+    empty_stroke_margin_m: 0.011       # <= ~629 deg (supports narrow objects down to ~6.8 cm while rejecting 671 deg empty end-stop)
     confirm_hold_s: 0.06
-    drop_current_thresh_amp: 1.15      # Below empty+margin hold torque -> slip/drop
-    slip_stroke_margin_m: 0.012        # Slip past ~625 deg -> object lost!
+    drop_current_thresh_amp: 0.95      # Below hold torque -> slip/drop
+    slip_stroke_margin_m: 0.008        # Slip past ~640 deg -> object lost!
     drop_confirm_s: 0.12
     max_close_current_raw: 5000        # 5.0 A peak during fast closure
     hold_current_raw: 2600             # 2.6 A continuous clamp hold after confirmation (covers 2.28 A tight clamp comfortably)

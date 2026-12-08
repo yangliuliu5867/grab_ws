@@ -144,19 +144,19 @@ class CurrentGraspConfig:
     empty_baseline_amp_knots: tuple = ()
     startup_blanking_s: float = 0.07
 
-    # 4-way grasp confirmation thresholds
+    # 4-way grasp confirmation thresholds (universal across wide & narrow objects via I_empty(theta))
     contact_current_thresh_amp: float = 0.70       # Residual current threshold above empty baseline [A]
-    min_absolute_current_amp: float = 1.45         # Minimum absolute filtered current for confirmation [A]
+    min_absolute_current_amp: float = 1.05         # Minimum absolute filtered current for confirmation [A]
     release_current_hysteresis_amp: float = 0.45
     stall_speed_thresh_m_s: float = 0.035
-    contact_delta_min_m: float = 0.065
+    contact_delta_min_m: float = 0.015             # ~57 deg: supports wide objects stopped early
     empty_close_delta_m: float = 0.1768
-    empty_stroke_margin_m: float = 0.022
+    empty_stroke_margin_m: float = 0.011           # ~42 deg margin (<629 deg): supports narrow objects while rejecting empty end-stop
     confirm_hold_s: float = 0.06
 
     # Mid-air slip / drop detection during HOLD
-    drop_current_thresh_amp: float = 0.45
-    slip_stroke_margin_m: float = 0.003
+    drop_current_thresh_amp: float = 0.95
+    slip_stroke_margin_m: float = 0.008
     drop_confirm_s: float = 0.12
 
     # Current limits & cooling I^2*t thermal model (dE/dt = I^2 - E / tau)
