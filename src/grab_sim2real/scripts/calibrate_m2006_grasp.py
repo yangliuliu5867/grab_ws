@@ -33,7 +33,7 @@ MOTOR_ID = 1
 CONTROL_HZ = 100
 CONTROL_DT = 1.0 / CONTROL_HZ
 
-MAX_CURRENT_CMD = 5000
+MAX_CURRENT_CMD = 8500
 MAX_SPEED_RPM = 500.0
 MAX_POSITION_DEG = 1200.0
 
@@ -127,8 +127,8 @@ class M2006Recorder:
         self.recv_thread = None
         self.lock = threading.Lock()
 
-        self.speed_pid = PID(kp=8.0, ki=0.2, kd=0.0, output_limit=MAX_CURRENT_CMD, integral_limit=3000)
-        self.position_pid = PID(kp=80.0, ki=0.0, kd=1.0, output_limit=MAX_SPEED_RPM)
+        self.speed_pid = PID(kp=15.0, ki=0.2, kd=0.0, output_limit=MAX_CURRENT_CMD, integral_limit=3000)
+        self.position_pid = PID(kp=140.0, ki=0.0, kd=1.0, output_limit=MAX_SPEED_RPM)
 
     def open(self):
         self.sock = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
