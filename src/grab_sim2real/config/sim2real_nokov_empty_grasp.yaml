@@ -104,9 +104,8 @@ mocap:
   reacquire_after_rejects: 5
   timeout_s: 0.25
 
-# CTBR PPO residual safety bridge (keep enable_residual=false for initial pure-NMPC shakeout;
-# enabling residual in sim2real_grasp.launch automatically sets nmpc_ndob_enable=false to match observer_mode="none")
-enable_residual: false
+# CTBR PPO residual bridge
+enable_residual: true
 control_dt_s: 0.02
 hover_thrust: 0.47
 gravity: 9.8015

@@ -27,7 +27,7 @@ roslaunch vrpn_client_ros sample.launch server:=192.168.1.100
 # 3) 启动 MAVROS 连接 PX4 飞控
 roslaunch mavros px4.launch fcu_url:=/dev/ttyACM0:921600
 
-# 4) 启动实机抓取主链路 (默认纯 NMPC+NDOB，验证稳定后可加 enable_residual:=true 切换 NMPC+PPO)
+# 4) 启动实机抓取主链路 (默认 NMPC + 四通道 CTBR PPO)
 cd ~/grab_ws && source devel/setup.bash
 roslaunch grab_sim2real sim2real_grasp.launch
 

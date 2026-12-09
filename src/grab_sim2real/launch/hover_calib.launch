@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<launch>
+  <!-- 悬停标定抓手（无冲突版） / Hover calibration for the gripper.
+       本文件不启动 M2006 驱动，can0 留给 python3 ~/calibrate_m2006_grasp.py。
+       This launch leaves can0 available for the standalone calibration script. -->
+
+  <!-- 定位源 / Pose source: 1 = Point-LIO (LiDAR), 0 = VRPN (motion capture). -->
+  <arg name="pose_source" default="1" />
+  <arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose" />
+  <arg name="lidar_odom_topic" default="/aft_mapped_to_init" />
+  <arg name="lidar_to_body_pitch_deg" default="-25.3" />
+  <arg name="hover_altitude" default="1.20" />
+  <arg name="config_file" default="$(find grab_sim2real)/config/sim2real_grasp.yaml" />
+
+  <!-- 默认启动内置 VRPN 客户端 / Start the built-in VRPN client by default. -->
+  <arg name="enable_vrpn" default="true" />
+  <!-- 动捕服务器地址 / Motion-capture server address. -->
+  <arg name="vrpn_server" default="192.168.1.15" />
+
+  <!-- 默认仅运行起飞和悬停控制 / The grasp planner is opt-in. -->
+  <arg name="enable_residual" default="true" />
+  <arg name="enable_planner" default="false" />
+
+  <rosparam file="$(find real_flight_bringup)/config/vehicle.yaml" command="load" />
+
+  <include if="$(arg enable_vrpn)" file="$(find vrpn_client_ros)/launch/sample.launch">
+    <arg name="server" value="$(arg vrpn_server)" />
+  </include>
+
+  <include file="$(find real_flight_bringup)/launch/localization.launch">
+    <arg name="pose_source" value="$(arg pose_source)" />
+    <arg name="mocap_vehicle_topic" value="$(arg mocap_vehicle_topic)" />
+    <arg name="lidar_odom_topic" value="$(arg lidar_odom_topic)" />
+    <arg name="lidar_to_body_pitch_deg" value="$(arg lidar_to_body_pitch_deg)" />
+    <arg name="config_file" value="$(arg config_file)" />
+  </include>
+
+  <node pkg="grab_sim2real" type="ctbr_residual_node.py" name="ctbr_residual_node" output="screen">
+    <rosparam file="$(arg config_file)" command="load" />
+    <param name="enable_residual_override" value="$(arg enable_residual)" type="bool" />
+    <param name="input_attitude_topic" value="/fsm_ctrl/attitude_raw" />
+    <param name="output_attitude_topic" value="/mavros/setpoint_raw/attitude" />
+  </node>
+
+  <!-- 起飞与悬停控制 / NMPC takeoff and hover controller. -->
+  <node pkg="fsm_ctrl" type="single_offboard_fsm" name="single_offboard_fsm" output="screen">
+    <rosparam file="$(find real_flight_bringup)/config/nmpc.yaml" command="load" />
+    <param name="nmpc_hover_z" value="$(arg hover_altitude)" />
+    <param name="nmpc_ndob_enable" value="false" />
+    <remap from="/mavros/setpoint_raw/attitude" to="/fsm_ctrl/attitude_raw" />
+  </node>
+
+  <node if="$(arg enable_planner)" pkg="grab_sim2real" type="grasp_planner_node.py"
+        name="grasp_planner_node" output="screen">
+    <!-- Small matrices are faster on Orin without a multithreaded BLAS team. -->
+    <env name="OPENBLAS_NUM_THREADS" value="1" />
+    <env name="OMP_NUM_THREADS" value="1" />
+    <env name="MKL_NUM_THREADS" value="1" />
+    <rosparam file="$(arg config_file)" command="load" />
+    <param name="hover_altitude" value="$(arg hover_altitude)" />
+    <param name="position_command_topic" value="/position_command" />
+    <param name="position_horizon_topic" value="/position_command_horizon" />
+  </node>
+</launch>

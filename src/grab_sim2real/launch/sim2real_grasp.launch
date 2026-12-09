@@ -8,7 +8,7 @@
   <arg name="pose_source" default="0" />
   <arg name="use_mocap_target" default="auto" />
   <arg name="enable_nmpc" default="true" />
-  <arg name="enable_residual" default="false" />
+  <arg name="enable_residual" default="true" />
   <arg name="enable_actuator" default="true" />
 
   <!-- 兼容旧命令行参数，显式设置时优先。 -->
@@ -69,18 +69,11 @@
     <param name="position_horizon_topic" value="/position_command_horizon" />
   </node>
 
-  <!-- 5a) Pure-NMPC path (default): single_offboard_fsm publishes directly to /mavros/setpoint_raw/attitude with NDOB enabled -->
-  <node if="$(eval arg('enable_nmpc') and not arg('enable_residual'))"
-        pkg="fsm_ctrl" type="single_offboard_fsm" name="single_offboard_fsm" output="screen">
-    <rosparam command="load" file="$(find real_flight_bringup)/config/nmpc.yaml" />
-    <param name="nmpc_hover_z" value="$(arg hover_altitude)" />
-  </node>
-
-  <!-- 5b) NMPC + 4-channel CTBR PPO residual path: disables NDOB (matching observer_mode="none") and routes through residual gate -->
-  <group if="$(eval arg('enable_nmpc') and arg('enable_residual'))">
+  <!-- 5) Route NMPC attitude commands through the CTBR residual bridge. -->
+  <group if="$(arg enable_nmpc)">
     <node pkg="grab_sim2real" type="ctbr_residual_node.py" name="ctbr_residual_node" output="screen">
       <rosparam file="$(arg config_file)" command="load" />
-      <param name="enable_residual_override" value="true" />
+      <param name="enable_residual_override" value="$(arg enable_residual)" type="bool" />
       <param name="input_attitude_topic" value="/fsm_ctrl/attitude_raw" />
       <param name="output_attitude_topic" value="/mavros/setpoint_raw/attitude" />
     </node>
