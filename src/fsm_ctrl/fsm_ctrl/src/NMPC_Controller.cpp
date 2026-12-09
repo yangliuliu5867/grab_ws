@@ -234,11 +234,8 @@ void NMPC_Ctrller_simple::optimal_solution(std::vector<double> _current_states,
 
     double final_cost = static_cast<double>(NLP_result.at("f"));
     if (solve_time_ms > 20.0) {
-        ROS_ERROR("NMPC SOLVE TOOK %.1f ms (>20ms! OFFBOARD TIMEOUT RISK!) cost=%.4f",
-                  solve_time_ms, final_cost);
-    } else if (solve_time_ms > 10.0) {
-        ROS_WARN("NMPC solve time: %.1f ms (>10ms, loop budget tight) cost=%.4f",
-                 solve_time_ms, final_cost);
+        ROS_WARN_THROTTLE(5.0, "NMPC solve exceeded 20 ms loop budget: %.1f ms cost=%.4f",
+                          solve_time_ms, final_cost);
     } else {
         ROS_INFO_THROTTLE(2.0, "NMPC solve: %.1f ms  cost=%.4f", solve_time_ms, final_cost);
     }

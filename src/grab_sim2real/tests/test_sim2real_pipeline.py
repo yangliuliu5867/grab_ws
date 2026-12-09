@@ -494,7 +494,7 @@ def test_ros1_configs_launch_and_python38_compatibility():
     assert len(cfg['actuator']['current_grasp']['empty_baseline_deg_knots']) == 5
     for name in ('sim2real_grasp', 'sim2real_nokov_grasp', 'sim2real_nokov_empty_grasp'):
         profile = yaml.safe_load((PKG_ROOT / 'config' / f'{name}.yaml').read_text())
-        assert profile['enable_residual'] is True
+        assert profile['enable_residual'] is (name != 'sim2real_nokov_empty_grasp')
 
     launches = {path: ET.parse(path).getroot() for path in SRC_ROOT.rglob('*.launch')}
     assert all(root.tag == 'launch' for root in launches.values())
@@ -503,7 +503,7 @@ def test_ros1_configs_launch_and_python38_compatibility():
         assert launches[path].find("arg[@name='localization_source']").get('default') == ''
     sim2real = launches[SIM2REAL_LAUNCH]
     assert sim2real.find("arg[@name='use_mocap_target']").get('default') == 'auto'
-    assert sim2real.find("arg[@name='enable_residual']").get('default') == 'true'
+    assert sim2real.find("arg[@name='enable_residual']").get('default') == 'auto'
     controllers = list(sim2real.iterfind(".//node[@type='single_offboard_fsm']"))
     assert len(controllers) == 1
     assert controllers[0].find("param[@name='nmpc_ndob_enable']").get('value') == 'false'
@@ -566,12 +566,25 @@ def test_roslaunch_pose_source_routing(monkeypatch):
             assert params['/mocap_target_bridge/auto_align_on_startup'] is alignment
             assert params['/mocap_target_bridge/mocap_target_topic'] == '/vrpn_client_node/target_box/pose'
 
-    for args, enabled in (((), True), (('enable_residual:=false',), False)):
+    empty_profile = PKG_ROOT / 'config' / 'sim2real_nokov_empty_grasp.yaml'
+    empty_config_arg = f'config_file:={empty_profile}'
+    for args, enabled, override in (
+        ((), True, None),
+        (('enable_residual:=false',), True, False),
+        ((empty_config_arg,), False, None),
+        ((empty_config_arg, 'enable_residual:=true'), False, True),
+    ):
         nodes, params = load(SIM2REAL_LAUNCH, *args)
         assert 'ctbr_residual_node' in nodes
-        assert params['/ctbr_residual_node/enable_residual_override'] is enabled
+        assert params['/ctbr_residual_node/enable_residual'] is enabled
+        assert params.get('/ctbr_residual_node/enable_residual_override') is override
         assert params['/single_offboard_fsm/nmpc_ndob_enable'] is False
         assert dict(nodes['single_offboard_fsm'].remap_args)['/mavros/setpoint_raw/attitude'] == '/fsm_ctrl/attitude_raw'
+        if not enabled:
+            assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 2.0
+            assert params['/single_offboard_fsm/nmpc_Qposy'] == 100.0
+            assert params['/single_offboard_fsm/nmpc_Qquatz'] == 12.0
+            assert params['/grasp_planner_node/static_target_xy_from_takeoff'] is True
     nodes, params = load(SWARM_LAUNCH)
     assert 'px4_estimator' not in nodes
     assert params['/swarm_user_cmd/pose_source'] == '0'

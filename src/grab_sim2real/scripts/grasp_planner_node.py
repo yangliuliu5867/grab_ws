@@ -76,6 +76,9 @@ class GraspPlannerNode:
         self.state_timeout_s = float(rospy.get_param('~state_timeout_s', 0.25))
         self.target_timeout_s = float(rospy.get_param('~target_timeout_s', 0.35))
         self.use_static_target_without_mocap = bool(rospy.get_param('~use_static_target_without_mocap', False))
+        self.static_target_xy_from_takeoff = self.use_static_target_without_mocap and bool(
+            rospy.get_param('~static_target_xy_from_takeoff', False))
+        self.takeoff_xy = None
         self.allow_manual_trigger = bool(rospy.get_param('~allow_manual_trigger', False))
         self.hover_altitude = float(rospy.get_param('~hover_altitude', 1.20))
         self.multi_segment = rospy.get_param('/Mission/mode', 'single') == 'multi'
@@ -143,6 +146,9 @@ class GraspPlannerNode:
         rospy.Subscriber('/grab_sim2real/target_twist', TwistStamped, self._target_twist_cb,
                          queue_size=10, tcp_nodelay=True)
         rospy.Subscriber('/fsm_ctrl/command', Int32, self._fsm_cb, queue_size=10)
+        if self.static_target_xy_from_takeoff:
+            rospy.Subscriber('/single_offboard_fsm/takeoff_origin', PoseStamped,
+                             self._takeoff_origin_cb, queue_size=1)
         rospy.Subscriber('/grab_sim2real/trigger', Bool, self._manual_trigger_cb, queue_size=5)
         rospy.Subscriber('/grab_sim2real/actuator_state', Float64MultiArray, self._actuator_state_cb,
                          queue_size=10, tcp_nodelay=True)
@@ -202,6 +208,12 @@ class GraspPlannerNode:
         rospy.loginfo_throttle(2.0, 'Mocap target pose: pos=%s yaw=%.3f rad',
                                np.round(self.target_center, 3).tolist(), self.target_yaw)
 
+    def _takeoff_origin_cb(self, msg: PoseStamped):
+        p = msg.pose.position
+        if math.isfinite(p.x) and math.isfinite(p.y):
+            with self._lock:
+                self.takeoff_xy = np.array([p.x, p.y], dtype=float)
+
     def _target_twist_cb(self, msg: TwistStamped):
         if self.use_static_target_without_mocap:
             return
@@ -257,6 +269,8 @@ class GraspPlannerNode:
             self.target_rx_time is None or (now - self.target_rx_time).to_sec() > self.target_timeout_s
         ):
             return 'target pose missing or stale'
+        if self.static_target_xy_from_takeoff and self.takeoff_xy is None:
+            return 'takeoff origin missing'
         if not self.runtime.actuator.config.allow_uncalibrated_dry_run and (
             not self.actuator_ready or self.actuator_rx_time is None
             or (now - self.actuator_rx_time).to_sec() > self.state_timeout_s
@@ -302,7 +316,12 @@ class GraspPlannerNode:
             rospy.logwarn('Refusing grasp mission (%s): %s', source, error)
             return
         start = self._start_state()
-        target = self.target_center.copy(), self.target_yaw, self.delivery_goal.copy()
+        target_center = self.target_center.copy()
+        delivery_goal = self.delivery_goal.copy()
+        if self.static_target_xy_from_takeoff:
+            target_center[:2] += self.takeoff_xy
+            delivery_goal[:2] += self.takeoff_xy
+        target = target_center, self.target_yaw, delivery_goal
         self._planning = True
         if self._prepared_plan is None:
             self.phase_pub.publish(String(data='planning'))
@@ -383,12 +402,12 @@ class GraspPlannerNode:
                 # Start replacing the plan before drift reaches the execution limit.
                 refresh_needed = bool(self._start_mismatch(self._prepared_plan[1], limit_fraction=0.6))
         if (not ready or abs(self.pos[2] - self.hover_altitude) > 0.12
-                or np.linalg.norm(self.vel) > 0.08 or abs(self.measured_delta_dot) > 0.015):
+                or np.linalg.norm(self.vel) > 0.05 or abs(self.measured_delta_dot) > 0.015):
             self._hover_since = None
             return
         if self._hover_since is None:
             self._hover_since = now
-        elif refresh_needed and (now - self._hover_since).to_sec() >= 0.5 and now >= self._retry_after:
+        elif refresh_needed and (now - self._hover_since).to_sec() >= 0.8 and now >= self._retry_after:
             self._queue_plan_locked('fixed_target_hover', prepare=True)
 
     def _fsm_cb(self, msg: Int32):

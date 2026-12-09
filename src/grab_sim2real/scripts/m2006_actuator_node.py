@@ -161,6 +161,7 @@ class M2006ActuatorNode:
         self.command_mode = str(_p('command_mode', 'velocity'))
 
         self._lock = threading.Lock()
+        self._can_tx_lock = threading.Lock()
         self.armed = False
         self.encoder_raw = 0
         self.net_counts = 0
@@ -195,8 +196,8 @@ class M2006ActuatorNode:
         self.zero_srv = rospy.Service('/grab_sim2real/zero_actuator', Trigger, self._handle_zero)
         self.home_srv = rospy.Service('/grab_sim2real/home_actuator', Trigger, self._handle_home)
 
+        self._control_timer = rospy.Timer(rospy.Duration(1.0 / self.control_hz), self._control_tick)
         rospy.on_shutdown(self._shutdown)
-        rospy.Timer(rospy.Duration(1.0 / self.control_hz), self._control_tick)
         rospy.loginfo(
             'm2006_actuator_node started (can=%s id=%d calibrated=%s dry_run=%s)',
             self.can_interface, self.motor_id, spool_cfg.is_valid(), self.dry_run_sim,
@@ -213,18 +214,19 @@ class M2006ActuatorNode:
             rospy.logerr('Failed to open SocketCAN %s: %s (actuator locked safe)', self.can_interface, exc)
             self.sock = None
 
-    def _send_current_raw(self, current_cmd: int):
-        if self.dry_run_sim or self.sock is None:
-            return
+    def _send_current_raw(self, current_cmd: int, *, shutting_down: bool = False):
         cmd = int(max(-10000, min(10000, current_cmd)))
         slots = [0, 0, 0, 0]
         slots[(self.motor_id - 1) % 4] = cmd
         payload = struct.pack('>hhhh', *slots)
         frame = struct.pack('=IB3x8s', self.command_can_id, 8, payload)
-        try:
-            self.sock.send(frame)
-        except OSError as exc:
-            rospy.logwarn_throttle(1.0, 'SocketCAN send failed on %s: %s', self.can_interface, exc)
+        with self._can_tx_lock:
+            if self.sock is None or (not self._running and not shutting_down):
+                return
+            try:
+                self.sock.send(frame)
+            except OSError as exc:
+                rospy.logwarn_throttle(1.0, 'SocketCAN send failed on %s: %s', self.can_interface, exc)
 
     def _rx_loop(self):
         while self._running and not rospy.is_shutdown():
@@ -493,10 +495,16 @@ class M2006ActuatorNode:
         self.status_pub.publish(String(data=status_text))
 
     def _shutdown(self):
-        self._running = False
+        self._control_timer.shutdown()
+        with self._can_tx_lock:
+            if not self._running:
+                return
+            self._running = False
         for _ in range(5):
-            self._send_current_raw(0)
+            self._send_current_raw(0, shutting_down=True)
             time.sleep(0.004)
+        if self._rx_thread is not None:
+            self._rx_thread.join()
         if self.sock is not None:
             try:
                 self.sock.close()

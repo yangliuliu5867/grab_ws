@@ -14,8 +14,6 @@ nmpc_Rwz: 0.5
 nmpc_RtotalF: 0.1
 nmpc_hover_thrust: 0.47
 nmpc_gravity: 9.8015
-nmpc_hover_x: 0.0
-nmpc_hover_y: 0.0
 nmpc_hover_z: 0.5
 nmpc_hover_yaw: 0.0
 planner_command_topic: /position_command

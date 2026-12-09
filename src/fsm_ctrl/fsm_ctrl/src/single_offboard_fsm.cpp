@@ -13,10 +13,11 @@ constexpr uint16_t kUdpPort = 12001;
 constexpr int kRcThreshold = 1500;
 
 std::atomic<int> command{0};
-bool is_landed = false;
 int takeoff_channel = 0;
 
 mavros_msgs::State current_state;
+mavros_msgs::ExtendedState extended_state;
+ros::Time extended_state_rx_stamp;
 sensor_msgs::Imu latest_imu;
 sensor_msgs::BatteryState latest_battery;
 Eigen::Vector3d local_position = Eigen::Vector3d::Zero();
@@ -45,6 +46,12 @@ void SetPosition(double x, double y, double z)
 void StateCallback(const mavros_msgs::State::ConstPtr &message)
 {
     current_state = *message;
+}
+
+void ExtendedStateCallback(const mavros_msgs::ExtendedState::ConstPtr &message)
+{
+    extended_state = *message;
+    extended_state_rx_stamp = ros::Time::now();
 }
 
 void PoseCallback(const geometry_msgs::PoseStamped::ConstPtr &message)
@@ -273,10 +280,15 @@ int main(int argc, char **argv)
         node.advertise<std_msgs::Int32>("/fsm_ctrl/command", 10, true);
     const ros::Publisher planner_start_trigger_publisher =
         node.advertise<geometry_msgs::PoseStamped>("/traj_start_trigger", 1, true);
+    const ros::Publisher takeoff_origin_publisher =
+        private_node.advertise<geometry_msgs::PoseStamped>("takeoff_origin", 1, true);
 
     const ros::Subscriber state_subscriber =
         node.subscribe<mavros_msgs::State>(
             "/mavros/state", 10, StateCallback);
+    const ros::Subscriber extended_state_subscriber =
+        node.subscribe<mavros_msgs::ExtendedState>(
+            "/mavros/extended_state", 10, ExtendedStateCallback);
     const ros::Subscriber position_subscriber =
         node.subscribe<geometry_msgs::PoseStamped>(
             "/mavros/local_position/pose", 10, PoseCallback);
@@ -323,7 +335,9 @@ int main(int argc, char **argv)
     double planner_command_timeout = 0.25;
     double state_timeout = 0.25;
     double nmpc_gravity = 9.8015;
-    double hover_x = 0.0, hover_y = 0.0, hover_z = 0.5, hover_yaw = 0.0;
+    Eigen::Vector2d hover_xy = Eigen::Vector2d::Zero();
+    double hover_z = 0.5, hover_yaw = 0.0;
+    double model_roll_trim_deg = 0.0;
     bool enable_xy_integral = true;
     bool disable_xy_integral_on_track = true;
     double xy_integral_gain = 0.08;
@@ -338,10 +352,9 @@ int main(int argc, char **argv)
     private_node.param("planner_command_timeout", planner_command_timeout, planner_command_timeout);
     private_node.param("state_timeout", state_timeout, state_timeout);
     private_node.param("nmpc_gravity", nmpc_gravity, nmpc_gravity);
-    private_node.param("nmpc_hover_x", hover_x, hover_x);
-    private_node.param("nmpc_hover_y", hover_y, hover_y);
     private_node.param("nmpc_hover_z", hover_z, hover_z);
     private_node.param("nmpc_hover_yaw", hover_yaw, hover_yaw);
+    private_node.param("nmpc_model_roll_trim_deg", model_roll_trim_deg, model_roll_trim_deg);
     private_node.param("nmpc_enable_xy_integral", enable_xy_integral, enable_xy_integral);
     private_node.param("nmpc_disable_xy_integral_on_track", disable_xy_integral_on_track, disable_xy_integral_on_track);
     private_node.param("nmpc_xy_integral_gain", xy_integral_gain, xy_integral_gain);
@@ -352,6 +365,12 @@ int main(int argc, char **argv)
     Eigen::Vector3f qquat(qqx, qqy, qqz), rw(rwx, rwy, rwz);
     NMPC_Ctrller_simple nmpc(0.02, {{0.0, 15.0}}, {{-3.14, 3.14}}, 8, 0.05,
         10, 4, qpos, qvel, qquat, rw, rthrust, hover_thrust);
+    // Rotate between PX4's estimated body frame and the fitted thrust frame.
+    const Eigen::Quaterniond body_from_thrust(Eigen::AngleAxisd(
+        model_roll_trim_deg * std::acos(-1.0) / 180.0, Eigen::Vector3d::UnitX()));
+    const auto local_pose_is_fresh = [&](const ros::Time &now) {
+        return has_local_pose && (now - local_pose_rx_stamp).toSec() <= state_timeout;
+    };
     const auto publish_nmpc_state = [&](const std::vector<double> &desired) {
         fsm_ctrl::nmpc_state message;
         constexpr int kPredictionNodes = 9;
@@ -407,7 +426,7 @@ int main(int argc, char **argv)
             return false;
         }
         const ros::Time now_check = ros::Time::now();
-        const bool pose_fresh = has_local_pose && (now_check - local_pose_rx_stamp).toSec() <= state_timeout;
+        const bool pose_fresh = local_pose_is_fresh(now_check);
         const bool vel_fresh = has_local_velocity && (now_check - local_velocity_rx_stamp).toSec() <= state_timeout;
         if (!pose_fresh || !vel_fresh)
         {
@@ -417,10 +436,11 @@ int main(int argc, char **argv)
             return false;
         }
 
+        const Eigen::Quaterniond thrust_attitude = local_attitude * body_from_thrust;
         const std::vector<double> current{
             local_position.x(), local_position.y(), local_position.z(),
             local_velocity.x(), local_velocity.y(), local_velocity.z(),
-            local_attitude.w(), local_attitude.x(), local_attitude.y(), local_attitude.z()};
+            thrust_attitude.w(), thrust_attitude.x(), thrust_attitude.y(), thrust_attitude.z()};
         try
         {
             nmpc.optimal_solution(current, desired);
@@ -432,7 +452,7 @@ int main(int argc, char **argv)
             return false;
         }
 
-        const Eigen::Vector3d rates = nmpc.getwCommand();
+        Eigen::Vector3d rates = body_from_thrust * nmpc.getwCommand();
         const double thrust = nmpc.getAcc_zCommand();
         if (!rates.allFinite() || !std::isfinite(thrust))
         {
@@ -440,6 +460,7 @@ int main(int argc, char **argv)
             publish_safe_attitude();
             return false;
         }
+        rates = rates.cwiseMax(-3.14).cwiseMin(3.14);
 
         attitude_setpoint.header.stamp = ros::Time::now();
         attitude_setpoint.header.frame_id = "FCU";
@@ -562,11 +583,11 @@ int main(int argc, char **argv)
         return desired;
     };
     const auto nmpc_hover = [&]() {
-        update_xy_integral(Eigen::Vector2d(hover_x, hover_y));
+        update_xy_integral(hover_xy);
         run_nmpc(make_hold_reference(
             Eigen::Vector3d(
-                hover_x + xy_integral_correction.x(),
-                hover_y + xy_integral_correction.y(),
+                hover_xy.x() + xy_integral_correction.x(),
+                hover_xy.y() + xy_integral_correction.y(),
                 hover_z),
             hover_yaw));
     };
@@ -741,15 +762,31 @@ int main(int argc, char **argv)
     int previous_command = 0;
     Eigen::Vector3d planner_fallback_hold = local_position;
     double planner_fallback_yaw = 0.0;
+    bool hover_origin_set = false;
+    bool ground_z_recorded = false;
+    double takeoff_ground_z = 0.0;
+    bool is_landed = false;
 
     while (ros::ok())
     {
         ros::spinOnce();
         const int active_command = command.load(std::memory_order_relaxed);
+        const ros::Time now = ros::Time::now();
+        const bool pose_fresh = local_pose_is_fresh(now);
+        const bool on_ground = !extended_state_rx_stamp.isZero() &&
+            (now - extended_state_rx_stamp).toSec() <= 1.0 &&
+            extended_state.landed_state == mavros_msgs::ExtendedState::LANDED_STATE_ON_GROUND;
+        if (pose_fresh && on_ground && (active_command == 0 || active_command == 1))
+        {
+            takeoff_ground_z = local_position.z();
+            ground_z_recorded = true;
+        }
         if (active_command != previous_command)
         {
             trajectory_step = 0;
             reset_xy_integral();
+            hover_origin_set = false;
+            is_landed = false;
             const bool is_trajectory_command =
                 active_command == 5 ||
                 (active_command == 6 && mission_mode == "multi");
@@ -821,6 +858,29 @@ int main(int argc, char **argv)
             break;
 
         case 3:
+            if (!hover_origin_set)
+            {
+                if (!pose_fresh)
+                {
+                    ROS_WARN_THROTTLE(2.0, "Takeoff waiting for fresh PX4 local pose");
+                    break;
+                }
+                hover_xy = local_position.head<2>();
+                hover_origin_set = true;
+                if (on_ground)
+                {
+                    takeoff_ground_z = local_position.z();
+                    ground_z_recorded = true;
+                    geometry_msgs::PoseStamped origin;
+                    origin.header.stamp = now;
+                    origin.header.frame_id = "map";
+                    origin.pose.position.x = local_position.x();
+                    origin.pose.position.y = local_position.y();
+                    origin.pose.position.z = takeoff_ground_z;
+                    origin.pose.orientation.w = 1.0;
+                    takeoff_origin_publisher.publish(origin);
+                }
+            }
             RequestOffboardAndArm(
                 set_mode_client,
                 arming_client,
@@ -833,15 +893,27 @@ int main(int argc, char **argv)
         case 4:
             if (!is_landed)
             {
-                SetPosition(local_position.x(), local_position.y(), 0.005);
+                if (!pose_fresh)
+                {
+                    ROS_WARN_THROTTLE(2.0, "Landing waiting for fresh PX4 local pose");
+                    break;
+                }
+                if (!ground_z_recorded)
+                {
+                    ROS_WARN_THROTTLE(2.0, "Landing holds altitude because takeoff ground Z is unknown");
+                }
+                SetPosition(local_position.x(), local_position.y(),
+                            ground_z_recorded ? takeoff_ground_z + 0.01 : local_position.z());
                 position_publisher.publish(position_setpoint);
-                is_landed = std::abs(local_position.z() - 0.05) < 0.05;
+                is_landed = ground_z_recorded && on_ground &&
+                    std::abs(local_position.z() - takeoff_ground_z) < 0.06;
             }
             else if (current_state.mode != "OFFBOARD" && current_state.armed)
             {
-                arm_command.request.value = false;
-                if (arming_client.call(arm_command) &&
-                    arm_command.response.success)
+                mavros_msgs::CommandBool disarm_command;
+                disarm_command.request.value = false;
+                if (arming_client.call(disarm_command) &&
+                    disarm_command.response.success)
                 {
                     ROS_WARN("Mode Disarm!");
                 }

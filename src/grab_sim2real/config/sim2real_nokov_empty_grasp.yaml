@@ -23,13 +23,15 @@ require_grasp_confirmation: false
 miss_window_timeout_s: 0.45
 closure_timeout_s: 0.65
 
-# Fixed virtual target and delivery goal from the LiDAR empty-grasp setup
+# Target and delivery XY are offsets from the recorded takeoff XY in world axes.
+# Z values are absolute heights in the PX4 local frame.
 use_static_target_without_mocap: true
+static_target_xy_from_takeoff: true
 table_height_m: 0.0
 box_half_size_m: [0.04, 0.052, 0.04]
-target_center_m: [1.5, 0.0, 0.8]
+target_center_m: [1.0, 0.0, 0.8]
 target_yaw_rad: 0.0
-delivery_goal_m: [2.6, 0.0, 1.2]
+delivery_goal_m: [1.4, 0.0, 1.2]
 grip_friction: 1.1
 grip_stiffness: 300.0
 preload_force_n: 12.0
@@ -104,8 +106,14 @@ mocap:
   reacquire_after_rejects: 5
   timeout_s: 0.25
 
-# CTBR PPO residual bridge
-enable_residual: true
+# Start with NMPC alone. The previous empty-grasp run added ~0.04 throttle
+# on approach with the PPO residual enabled.
+enable_residual: false
+# PX4 read approximately 2 degrees less roll than converted Nokov poses
+# both on the ground and in flight. Apply this trim only in the NMPC model.
+nmpc_model_roll_trim_deg: 2.0
+nmpc_Qposy: 100.0
+nmpc_Qquatz: 12.0
 control_dt_s: 0.02
 hover_thrust: 0.47
 gravity: 9.8015
