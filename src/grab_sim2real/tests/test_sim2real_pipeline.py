@@ -4,6 +4,7 @@ import ast
 import math
 import os
 import py_compile
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import fields
 from pathlib import Path
@@ -32,6 +33,7 @@ from grab_sim2real.ros_bridge_core import (
     PlannerRuntime,
     ResidualBridgeConfig,
     ResidualBridgeRuntime,
+    target_pose_mismatch,
 )
 from grab_sim2real.se3_envelope import curve_separation
 from grab_sim2real.thrust_residual import THRUST_LIMIT
@@ -275,7 +277,7 @@ def _queue_planner_target(**overrides):
     node_class = next(node for node in tree.body if isinstance(node, ast.ClassDef))
     method = next(node for node in node_class.body if getattr(node, 'name', '') == '_queue_plan_locked')
     namespace = dict(
-        math=math,
+        math=math, np=np,
         rospy=SimpleNamespace(Time=SimpleNamespace(now=lambda: 0), loginfo=lambda *args: None),
         threading=SimpleNamespace(Thread=lambda **kwargs: SimpleNamespace(start=lambda: calls.append(kwargs))),
     )
@@ -326,6 +328,166 @@ def test_planner_node_aligns_symmetric_target_yaw(symmetric, start_xy, start_yaw
     assert target[1] == pytest.approx(expected_yaw)
     np.testing.assert_allclose(target[2], [3.95, .34, 1.345])
     assert node.target_yaw == -3.092
+
+
+@pytest.fixture
+def live_hover_planner():
+    class Time(float):
+        def to_sec(self):
+            return float(self)
+
+        def __sub__(self, other):
+            return Time(float(self) - other)
+
+    now = Time(10.0)
+    queued, phases, warnings, seeds = [], [], [], []
+    mission = SimpleNamespace(solve_time_ms=500., grasp_time=1., firm_time=2., end_time=3.)
+    seed = SimpleNamespace(grasp_center=np.array([1.5, 0., .895]), yaw=.7)
+    candidate = SimpleNamespace(mission=mission, hover_seed=seed)
+
+    def plan(*args, previous_hover, **kwargs):
+        seeds.append(previous_hover)
+        return mission
+
+    candidate.plan = plan
+    tree = ast.parse((PKG_ROOT / 'scripts' / 'grasp_planner_node.py').read_text())
+    definitions = [
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) or isinstance(node, ast.ImportFrom) and node.module == '__future__'
+    ]
+    rospy = SimpleNamespace(
+        Time=SimpleNamespace(now=lambda: now), Duration=float,
+        loginfo=lambda *args: None, logwarn=lambda fmt, *args: warnings.append(fmt % args),
+    )
+    namespace = dict(
+        math=math, np=np, rospy=rospy, target_pose_mismatch=target_pose_mismatch,
+        String=lambda data: data, Bool=lambda data: data, PlannerRuntime=lambda *args: candidate,
+        threading=SimpleNamespace(Thread=lambda target, args, daemon:
+                                  SimpleNamespace(start=lambda: queued.append((target, args)))),
+    )
+    exec(compile(ast.Module(body=definitions, type_ignores=[]), '<planner node>', 'exec'), namespace)
+    node_type = namespace['GraspPlannerNode']
+    node = node_type.__new__(node_type)
+    vars(node).update(
+        _lock=threading.Lock(), armed=True, offboard=True, fsm_cmd=3, prepare_in_hover=True,
+        use_static_target_without_mocap=False, static_target_xy_from_takeoff=False,
+        target_center=seed.grasp_center.copy(), target_yaw=seed.yaw, target_vel=np.zeros(3),
+        symmetric_target_yaw=False, delivery_goal=np.array([2., 0., .45]),
+        delivery_goal_relative_to_target=True, pos=np.array([0., 0., 1.2]), hover_altitude=1.2,
+        vel=np.zeros(3), yaw=0., measured_delta=0., measured_delta_dot=0.,
+        pose_rx_time=now, vel_rx_time=now, target_rx_time=now, state_timeout_s=.25, target_timeout_s=.35,
+        runtime=SimpleNamespace(
+            cfg=None, confirmed_latch=False, abort_mission=lambda: None, actuator=SimpleNamespace(
+                config=SimpleNamespace(allow_uncalibrated_dry_run=True), stop_command=lambda *args, **kwargs: None)),
+        phase_pub=SimpleNamespace(publish=phases.append), loaded_pub=SimpleNamespace(publish=lambda _: None),
+        _publish_actuator=lambda _: None,
+        mission_start_time=None, trajectory_id=0, _planning=False, _planning_generation=0,
+        _prepared_plan=None, _hover_seed=None, _hover_since=Time(9.0), _retry_after=Time(0),
+        _deferred_fsm_cmd_5=False,
+    )
+
+    def solve_queued():
+        solve, args = queued.pop(0)
+        solve(*args)
+
+    return SimpleNamespace(node=node, now=now, queued=queued, phases=phases, warnings=warnings,
+                           seeds=seeds, seed=seed, candidate=candidate, solve_queued=solve_queued)
+
+
+def test_live_hover_activates_prepared_plan_without_another_solve(live_hover_planner):
+    hover = live_hover_planner
+    hover.node._prepare_in_hover_locked(hover.now)
+    hover.solve_queued()
+    assert hover.phases == ['planning', 'plan_ready']
+    hover.node._fsm_cb(SimpleNamespace(data=5))
+    assert hover.node.runtime is hover.candidate
+    assert hover.node.mission_start_time == hover.now
+    assert hover.node.trajectory_id == 1
+    assert not hover.queued
+
+
+@pytest.mark.parametrize(('position_drift', 'yaw_drift', 'error'), [
+    (.03, 0., None),
+    (0., 4., None),
+    (.041, 0., 'target position drift'),
+    (0., 6.1, 'target yaw drift'),
+])
+def test_live_hover_refreshes_target_drift(live_hover_planner, position_drift, yaw_drift, error):
+    hover = live_hover_planner
+    hover.node._prepare_in_hover_locked(hover.now)
+    hover.solve_queued()
+    hover.node.target_center[0] += position_drift
+    hover.node.target_yaw += math.radians(yaw_drift)
+    if error:
+        assert hover.node._prepared_plan_error(hover.now).startswith(error)
+    else:
+        assert hover.node._prepared_plan_error(hover.now) is None
+    hover.node._prepare_in_hover_locked(hover.now)
+    assert (hover.node._prepared_plan is None) == bool(error)
+    assert len(hover.queued) == 1
+    hover.solve_queued()
+    assert hover.seeds[-1] is (None if error else hover.seed)
+    assert hover.phases[-1] == 'plan_ready'
+
+
+def test_live_hover_rejects_target_drift_during_solve(live_hover_planner):
+    hover = live_hover_planner
+    hover.node._prepare_in_hover_locked(hover.now)
+    hover.node.target_center[0] += .05
+    hover.solve_queued()
+    assert hover.node._prepared_plan is None
+    assert hover.phases[-1] == 'idle'
+    assert 'target position drift' in hover.warnings[-1]
+
+
+@pytest.mark.parametrize('solve_in_progress', [False, True])
+def test_moving_mocap_target_falls_back_to_cmd_5_solve(live_hover_planner, solve_in_progress):
+    hover = live_hover_planner
+    hover.node._prepare_in_hover_locked(hover.now)
+    if not solve_in_progress:
+        hover.solve_queued()
+    hover.node.target_vel[0] = .081
+    hover.node._fsm_cb(SimpleNamespace(data=5))
+    assert hover.node.mission_start_time is None
+    if solve_in_progress:
+        hover.solve_queued()
+    _, args = hover.queued[0]
+    assert args[1] == 'fsm_cmd_5'
+    assert not args[4]
+    hover.solve_queued()
+    assert hover.node.mission_start_time == hover.now
+
+
+def test_stationary_mocap_target_refuses_cmd_5_while_preparing(live_hover_planner):
+    hover = live_hover_planner
+    hover.node._prepare_in_hover_locked(hover.now)
+    hover.node._fsm_cb(SimpleNamespace(data=5))
+    hover.solve_queued()
+    assert hover.node.mission_start_time is None
+    assert not hover.queued
+    assert hover.warnings == [
+        'No valid prepared grasp plan (pre-solve in progress). Return to cmd 3 and wait for plan_ready.'
+    ]
+
+
+def test_moving_mocap_target_does_not_prepare_in_hover(live_hover_planner):
+    hover = live_hover_planner
+    hover.node.target_vel[0] = .081
+    hover.node._prepare_in_hover_locked(hover.now)
+    assert hover.node._hover_since is None
+    assert not hover.queued
+
+
+def test_live_hover_waits_out_vehicle_velocity_jitter(live_hover_planner):
+    hover = live_hover_planner
+    hover_since = hover.node._hover_since
+    hover.node.vel[0] = .06
+    hover.node._prepare_in_hover_locked(hover.now)
+    assert hover.node._hover_since == hover_since
+    assert not hover.queued
+    hover.node.vel[0] = .049
+    hover.node._prepare_in_hover_locked(hover.now)
+    assert len(hover.queued) == 1
 
 
 def test_nokov_real_box_profile_plans_above_loaded_envelope():

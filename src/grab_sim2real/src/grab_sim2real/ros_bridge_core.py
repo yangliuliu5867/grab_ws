@@ -7,6 +7,7 @@ allows full unit & integration testing in any Python 3.8+ environment.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from time import perf_counter
 import numpy as np
@@ -19,6 +20,18 @@ from .thrust_residual import INCREMENT_LIMIT, THRUST_LIMIT
 
 HORIZON_POINTS = 9
 HORIZON_DT = 0.05
+
+
+def target_pose_mismatch(center, yaw, planned_center, planned_yaw, *, limit_fraction=1.0):
+    yaw_error = math.atan2(math.sin(yaw - planned_yaw), math.cos(yaw - planned_yaw))
+    for name, error, limit, unit in (
+        ('position', np.linalg.norm(np.asarray(center) - planned_center), 0.04, 'm'),
+        ('yaw', abs(math.degrees(yaw_error)), 6.0, 'deg'),
+    ):
+        threshold = limit * limit_fraction
+        if not error <= threshold:
+            return f'target {name} drift {error:.4g} {unit} exceeds {threshold:.4g} {unit}'
+    return None
 
 
 def quaternion_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
@@ -191,7 +204,7 @@ class PlannerRuntime:
         started = perf_counter()
         candidate = None
         if (previous_hover is not None and not len(obs_arr) and previous_hover.constraint_violations
-                and np.array_equal(previous_hover.grasp_center, box_center) and previous_hover.yaw == box_yaw):
+                and not target_pose_mismatch(box_center, box_yaw, previous_hover.grasp_center, previous_hover.yaw)):
             previous_report = previous_hover.constraint_violations
             try:
                 repaired = solve(warm_start_params=previous_hover.warm_start_params,

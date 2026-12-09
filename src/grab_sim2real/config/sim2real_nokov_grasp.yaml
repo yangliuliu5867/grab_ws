@@ -25,6 +25,7 @@ closure_timeout_s: 0.65
 
 # Target geometry & defaults
 use_static_target_without_mocap: false
+prepare_in_hover: true
 table_height_m: 0.85
 box_half_size_m: [0.075, 0.045, 0.045]
 target_center_m: [1.5, 0.0, 0.895]
