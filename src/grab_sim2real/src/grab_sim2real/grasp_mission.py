@@ -11,7 +11,7 @@ from .minco import MinimumJerk
 from .se3_envelope import curve_separation
 from .planning import rotz
 from .winch_kinematics import default_kinematics
-from .safe_corridor import _bezier, _norm_bound, _constrain_spline, _split, corridor_flight, curve_clear, inflate
+from .safe_corridor import _bezier, _norm_bound, _constrain_spline, _subdivide, corridor_flight, curve_clear, inflate
 
 
 @dataclass
@@ -260,6 +260,8 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
                 pickup = candidate
                 break
     if inbound_obstacle or not pickup_clear(pickup):
+        if pickup_options.get('warm_contact_speed_violation') is not None:
+            raise ValueError('Hover repair requires a certified direct pickup')
         if abs(pickup_options.get('delta_dot0', 0.)) > 1e-3:
             raise ValueError('Close-range pickup rerouting requires a stationary winch')
         options = dict(pickup_options, start_acceleration=np.zeros(3), initial_yaw=yaw, initial_yaw_rate=0., initial_yaw_acceleration=0., delta_dot0=0.,
@@ -390,15 +392,14 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
             control = _bezier(flight.coefficients)
             dp = 5.*np.diff(control, axis=1)/times[:, None, None]
             ddp = 4.*np.diff(dp, axis=1)/times[:, None, None]
-            if (_norm_bound(dp) > transfer_speed_limit+1e-7 or
-                    _norm_bound(ddp) > transfer_acceleration_limit+1e-7 or
+            max_speed = _norm_bound(dp)
+            max_acceleration = _norm_bound(ddp)
+            if (max_speed > transfer_speed_limit+1e-7 or
+                    max_acceleration > transfer_acceleration_limit+1e-7 or
                     not _inside_flight_radius(flight.coefficients, center, flight_radius) or
                     not curve_clear(flight.coefficients, loaded_obstacles)):
                 continue
-            forward_control = dp[:1] @ forward
-            for _ in range(5):
-                forward_control = np.array([half for segment in forward_control
-                                            for half in _split(segment)])
+            forward_control = _subdivide(dp[:1] @ forward, 5)
             if loaded_departure_forward > 0. and np.min(forward_control) < -1e-8:
                 continue
             winding = np.full(len(points), position[3])
@@ -431,30 +432,27 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
             winch.knots = np.r_[0., np.cumsum(winch.durations)]
             wc = _bezier(winch.coefficients)
             wd = 5.*np.diff(wc, axis=1)/winch.durations[:, None, None]
-            winch_hulls = wc
-            for _ in range(5):
-                winch_hulls = np.array([half for segment in winch_hulls for half in _split(segment)])
+            winch_hulls = _subdivide(wc, 5)
+            max_rate = _norm_bound(wd)
             if (np.min(winch_hulls) < -1e-8 or np.max(winch_hulls) > kin.delta_max+1e-8 or
-                    _norm_bound(wd) > kin.v_max+1e-8):
+                    max_rate > kin.v_max+1e-8):
                 continue
             # Bound variation between samples using Bezier derivative bounds.
             # The normalized thrust axis changes at most |jerk|/|thrust|;
             # the heading construction contributes a second normalization.
             jerk = 3.*np.diff(ddp, axis=1)/times[:, None, None]
-            max_speed = _norm_bound(dp)
             max_jerk = _norm_bound(jerk)
-            max_rate = _norm_bound(wd)
             scaled = np.maximum(1., np.max(np.abs(wc))/kin.delta_max)
             powers = scaled**np.arange(len(kin.coefficients))
             tip_bound = np.max(np.linalg.norm(np.sum(np.abs(kin.coefficients)*powers[:, None, None], axis=0), axis=-1))
             slope_powers = scaled**np.arange(len(kin.first))
             slope_bound = np.max(np.linalg.norm(np.sum(np.abs(kin.first)*slope_powers[:, None, None], axis=0), axis=-1))
-            min_force = gravity-_norm_bound(ddp)
-            if min_force <= .5 or gravity+_norm_bound(ddp) > thrust_max:
+            min_force = gravity-max_acceleration
+            if min_force <= .5 or gravity+max_acceleration > thrust_max:
                 continue
             axis_rate = max_jerk/min_force
             # |zb cross heading| >= zb.z, bounded by the acceleration hull.
-            vertical = (gravity-_norm_bound(ddp))/(gravity+_norm_bound(ddp))
+            vertical = min_force/(gravity+max_acceleration)
             rotation_rate = axis_rate*(2.+2./vertical)
             height_rate = max_speed + tip_bound*rotation_rate + slope_bound*max_rate
             step = .001

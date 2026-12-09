@@ -569,7 +569,8 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
                             lift_min_forward_speed=0., lift_exit_velocity=None, firm_min_forward_speed=0.,
                           lift_height=.28, grip_friction=1.1, grip_stiffness=300.,
                           corridor_halfspaces=None, obstacles=None, collision_envelope=None,
-                          yaw_rate_limit=1.5, initial_yaw_rate=0., initial_yaw_acceleration=0.):
+                          yaw_rate_limit=1.5, initial_yaw_rate=0., initial_yaw_acceleration=0.,
+                          warm_contact_speed_violation=None):
     """Return a hard-constraint-checked reference and SI-unit soft residuals."""
     started = perf_counter()
     start, velocity, center, size, acceleration = [
@@ -667,18 +668,39 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
         max_iterations = 120 if warm_start_params is None else 30
     bounds = [(None, None)]*16 + [(None, None), ((-seed[17])/scale[17], (-seed[17])/scale[17]),
                                           ((-seed[18])/scale[18], (-seed[18])/scale[18])]
-    result = minimize(objective, guess, jac=True, method='L-BFGS-B', bounds=bounds,
-                       options=dict(maxiter=max_iterations, ftol=5e-4, gtol=2e-4, maxls=25))
-    params = seed + scale*result.x
+    repair_warm_start = warm_contact_speed_violation is not None
+    if repair_warm_start:
+        if warm_start_params is None or np.max(np.abs(local_warm[12:16])) > 4.:
+            raise ValueError('Hover repair requires a valid warm start')
+        result = None
+        params = seed + scale*guess
+    else:
+        result = minimize(objective, guess, jac=True, method='L-BFGS-B', bounds=bounds,
+                          options=dict(maxiter=max_iterations, ftol=5e-4, gtol=2e-4, maxls=25))
+        params = seed + scale*result.x
+
+    def contact_speed_rows(candidate):
+        duration, coefficients, jacobian = evaluator._trajectory_data(candidate)
+        # The linear coefficient at the start of clamp gives contact velocity.
+        velocity = coefficients[2, 1, :3]/duration[2]
+        derivative = jacobian[2, 1, :3]/duration[2]
+        derivative[:, 14] -= velocity
+        error = velocity-problem.speed*problem.axis
+        tolerance = problem.contact_speed_tolerance + warm_contact_speed_violation
+        return np.r_[tolerance-error, tolerance+error], np.vstack((-derivative, derivative))
+
     margins, _ = evaluator.winch_constraints(params)
     physical_margins, _ = evaluator.evaluate(params, physical_constraints=True)
-    if not _hard_feasible(margins, physical_margins):
+    needs_contact_repair = repair_warm_start and not _hard_feasible(contact_speed_rows(params)[0])
+    if needs_contact_repair or not _hard_feasible(margins, physical_margins):
         # The soft objective can leave sampled or continuous-time bounds violated.
-        reference = result.x.copy()
+        reference = guess if result is None else result.x.copy()
 
         def constrained_objective(x):
-            cost, gradient = objective(x)
             offset = x-reference
+            if repair_warm_start:
+                return offset @ offset, 2.*offset
+            cost, gradient = objective(x)
             return cost/100. + offset @ offset, gradient/100. + 2.*offset
 
         hard_bounds = [(None, None)]*12 + [
@@ -691,6 +713,10 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
                 candidate = seed + scale*np.asarray(key)
                 winch, dwinch = evaluator.winch_constraints(candidate, condition_start=True)
                 physical, dphysical = evaluator.evaluate(candidate, physical_constraints=True, condensed=condensed)
+                if repair_warm_start:
+                    contact_speed, dcontact_speed = contact_speed_rows(candidate)
+                    physical = np.r_[physical, contact_speed]
+                    dphysical = np.vstack((dphysical, dcontact_speed))
                 return np.r_[winch, physical], np.vstack((dwinch, dphysical))*scale
 
             def constraints(x):
@@ -701,9 +727,10 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
 
             return minimize(constrained_objective, reference, jac=True, method='SLSQP', bounds=hard_bounds,
                             constraints=[dict(type='ineq', fun=constraints, jac=constraint_jacobian)],
-                            options=dict(maxiter=max(80, max_iterations), ftol=1.e-9))
+                            options=dict(maxiter=12 if repair_warm_start else max(80, max_iterations),
+                                         ftol=1.e-9))
 
-        for condensed in (True, False):
+        for condensed in ((True,) if repair_warm_start else (True, False)):
             result = solve_hard_constraints(condensed)
             params = seed + scale*result.x
             # Certify the actual extrema and every original physical row.
@@ -743,7 +770,7 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
         grasp_time=float(curve.knots[2]), end_time=float(curve.knots[-1]), grasp_center=center,
         initial_yaw=initial_yaw, yaw_duration=float(curve.knots[2]), curve=curve,
         firm_time=float(curve.knots[3]), open_delta=problem.open_delta, warm_start_params=world_params,
-        solve_time_ms=(perf_counter()-started)*1000., converged=bool(result.success),
+        solve_time_ms=(perf_counter()-started)*1000., converged=result is None or bool(result.success),
         constraint_violations=report, grip_compression=problem.grip_compression,
         capture_dynamics=problem.capture)
 

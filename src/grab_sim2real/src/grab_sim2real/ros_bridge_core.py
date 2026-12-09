@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 import numpy as np
 
 from .actuator_interface import ActuatorCommand, ActuatorConfig, ActuatorInterface
@@ -114,6 +115,7 @@ class PlannerRuntime:
         self.cfg = PlannerConfig() if planner_cfg is None else planner_cfg
         self.actuator = ActuatorInterface(actuator_cfg)
         self.mission: GraspMission | None = None
+        self.hover_seed: JointOptPlan | None = None
         self.reset_execution_state()
 
     def reset_execution_state(self):
@@ -139,7 +141,7 @@ class PlannerRuntime:
     def plan(self, start_pos, start_vel, box_center, box_yaw: float,
              delivery_goal, *, initial_yaw: float | None = None,
              delta0: float = 0.0, delta_dot0: float = 0.0,
-             obstacles=(), enforce_calibration: bool = False) -> GraspMission:
+             obstacles=(), enforce_calibration: bool = False, previous_hover: JointOptPlan | None = None) -> GraspMission:
         from .grasp_mission import plan_grasp_delivery
         if enforce_calibration:
             self.actuator.config.validate_ready_for_flight()
@@ -150,38 +152,65 @@ class PlannerRuntime:
         d0 = float(np.clip(delta0, 0.0, kin.delta_max))
         dd0 = float(np.clip(delta_dot0, -kin.v_max, kin.v_max))
 
-        candidate = plan_grasp_delivery(
-            np.asarray(start_pos, dtype=float),
-            np.asarray(start_vel, dtype=float),
-            np.asarray(box_center, dtype=float),
-            float(box_yaw),
-            np.asarray(delivery_goal, dtype=float),
-            obstacles=obs_arr,
-            table_height=self.cfg.table_height_m,
-            box_half_size=tuple(self.cfg.box_half_size_m),
-            preload_force=self.cfg.preload_force_n,
-            transfer_speed_limit=self.cfg.transfer_speed_limit_m_s,
-            approach_speed_limit=self.cfg.approach_speed_limit_m_s,
-            grip_friction=self.cfg.grip_friction,
-            grip_stiffness=self.cfg.grip_stiffness,
-            lift_through_speed=self.cfg.lift_through_speed_m_s,
-            loaded_departure_forward=self.cfg.loaded_departure_forward_m,
-            flight_radius=self.cfg.flight_radius_m,
-            grasp_speed=self.cfg.grasp_speed_m_s,
-            payload_mass=self.cfg.payload_mass_kg,
-            vehicle_mass=self.cfg.vehicle_mass_kg,
-            initial_yaw=initial_yaw,
-            delta0=d0,
-            delta_dot0=dd0,
-            kinematics=kin,
-            entry_gap_margin=self.actuator.config.entry_gap_margin_m,
-            grip_compression=self.actuator.config.grip_compression_m,
-            yaw_rate_limit=self.cfg.yaw_rate_limit_rad_s,
-        )
-        violations = candidate.pickup.constraint_violations or {}
-        bad = {k: violations[k] for k in self.CRITICAL_VIOLATION_LIMITS if violations.get(k, 0.0) >= 1e-3}
-        if bad:
-            raise ValueError(f'5D MINCO plan failed safety certificate: {bad}')
+        def solve(**pickup_options):
+            candidate = plan_grasp_delivery(
+                np.asarray(start_pos, dtype=float),
+                np.asarray(start_vel, dtype=float),
+                np.asarray(box_center, dtype=float),
+                float(box_yaw),
+                np.asarray(delivery_goal, dtype=float),
+                obstacles=obs_arr,
+                table_height=self.cfg.table_height_m,
+                box_half_size=tuple(self.cfg.box_half_size_m),
+                preload_force=self.cfg.preload_force_n,
+                transfer_speed_limit=self.cfg.transfer_speed_limit_m_s,
+                approach_speed_limit=self.cfg.approach_speed_limit_m_s,
+                grip_friction=self.cfg.grip_friction,
+                grip_stiffness=self.cfg.grip_stiffness,
+                lift_through_speed=self.cfg.lift_through_speed_m_s,
+                loaded_departure_forward=self.cfg.loaded_departure_forward_m,
+                flight_radius=self.cfg.flight_radius_m,
+                grasp_speed=self.cfg.grasp_speed_m_s,
+                payload_mass=self.cfg.payload_mass_kg,
+                vehicle_mass=self.cfg.vehicle_mass_kg,
+                initial_yaw=initial_yaw,
+                delta0=d0,
+                delta_dot0=dd0,
+                kinematics=kin,
+                entry_gap_margin=self.actuator.config.entry_gap_margin_m,
+                grip_compression=self.actuator.config.grip_compression_m,
+                yaw_rate_limit=self.cfg.yaw_rate_limit_rad_s,
+                **pickup_options,
+            )
+            violations = candidate.pickup.constraint_violations or {}
+            bad = {k: violations[k] for k in self.CRITICAL_VIOLATION_LIMITS if violations.get(k, 0.0) >= 1e-3}
+            if bad:
+                raise ValueError(f'5D MINCO plan failed safety certificate: {bad}')
+            return candidate
+
+        started = perf_counter()
+        candidate = None
+        if (previous_hover is not None and not len(obs_arr) and previous_hover.constraint_violations
+                and np.array_equal(previous_hover.grasp_center, box_center) and previous_hover.yaw == box_yaw):
+            previous_report = previous_hover.constraint_violations
+            try:
+                repaired = solve(warm_start_params=previous_hover.warm_start_params,
+                                 warm_contact_speed_violation=previous_report.get('contact_speed_m_s', 0.)+.001)
+                # The hard certificate is rerun at the new boundary. Use the
+                # full solve if the repair materially worsens any soft residual.
+                if all(value <= previous_report.get(name, 0.) + (.025 if name == 'clamp_duration_s' else .001)
+                       for name, value in repaired.pickup.constraint_violations.items()):
+                    candidate = repaired
+            except ValueError:
+                pass
+        if candidate is None:
+            candidate = solve()
+            self.hover_seed = candidate.pickup if candidate.approach is None and not len(obs_arr) else None
+        else:
+            # Keep the last full solution as a quality reference across repairs.
+            self.hover_seed = previous_hover
+        if previous_hover is not None:
+            candidate.solve_time_ms = (perf_counter()-started)*1000.
 
         self.mission = candidate
         self.reset_execution_state()

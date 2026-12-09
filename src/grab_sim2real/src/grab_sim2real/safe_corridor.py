@@ -124,6 +124,19 @@ def _split(control):
     return np.array([row[0] for row in levels]), np.array([row[-1] for row in levels[::-1]])
 
 
+def _subdivide(controls, depth):
+    """Subdivide a batch of Bézier control polygons at their midpoints."""
+    for _ in range(depth):
+        levels = [controls]
+        while levels[-1].shape[1] > 1:
+            row = levels[-1]
+            levels.append((row[:, :-1]+row[:, 1:])/2.)
+        left = np.stack([row[:, 0] for row in levels], axis=1)
+        right = np.stack([row[:, -1] for row in reversed(levels)], axis=1)
+        controls = np.stack((left, right), axis=1).reshape(-1, *controls.shape[1:])
+    return controls
+
+
 def curve_clear(coefficients, boxes, depth=10):
     """Conservatively certify polynomial segments against forbidden boxes."""
     pending = [(control, depth) for control in _bezier(coefficients)]
@@ -193,8 +206,7 @@ def _constrain_spline(spline, points, corridors, velocity, acceleration,
 def _norm_bound(controls):
     # Splitting preserves the convex-hull certificate and tightens the bound
     # for a quintic's derivative peaks between the knots.
-    for _ in range(3):
-        controls = np.array([half for segment in controls for half in _split(segment)])
+    controls = _subdivide(controls, 3)
     return np.max(np.linalg.norm(controls, axis=-1))
 
 

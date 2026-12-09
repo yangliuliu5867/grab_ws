@@ -253,6 +253,20 @@ def test_5d_minco_planner_runtime_horizon_and_calibration_gate():
     assert np.isclose(cmd0['yaw'], -np.deg2rad(60.0), atol=1e-4)
     assert np.isclose(cmd_grasp['yaw'], 0.0, atol=1e-4)
 
+    # A hover refresh must use the new measured boundary, even with a
+    # previously certified pickup as its seed.
+    seed = rt.hover_seed
+    assert seed is not None
+    refreshed_start = [0.001, 0.0, 1.0]
+    refreshed = rt.plan(refreshed_start, [0., 0., 0.], [1.6, 0., .45], 0., [2.8, 0., 1.0],
+                        initial_yaw=-np.deg2rad(60.0), enforce_calibration=True, previous_hover=seed)
+    assert rt.hover_seed is seed
+    np.testing.assert_allclose(refreshed.pickup.sample(0.0)[0], refreshed_start, atol=1.e-10)
+    assert all(refreshed.pickup.constraint_violations[k] < 1.e-3 for k in rt.CRITICAL_VIOLATION_LIMITS)
+    _, refreshed_act = rt.sample_step(early_t, measured_delta_m=0.)
+    assert not refreshed_act.clamping
+    assert refreshed_act.delta_target_m <= refreshed.open_delta + 1.e-6
+
 
 def test_closed_loop_grasp_state_machine_confirmation_miss_and_drop():
     p_cfg = PlannerConfig(

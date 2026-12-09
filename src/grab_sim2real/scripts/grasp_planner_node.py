@@ -112,6 +112,7 @@ class GraspPlannerNode:
         self._planning = False
         self._planning_generation = 0
         self._prepared_plan = None
+        self._hover_seed = None
         self._hover_since = None
         self._retry_after = rospy.Time(0)
 
@@ -248,6 +249,7 @@ class GraspPlannerNode:
     def _stop_mission_locked(self, reason: str):
         self._planning_generation += 1
         self._prepared_plan = None
+        self._hover_seed = None
         self._hover_since = None
         was_active = self.mission_start_time is not None
         hold_load = self.runtime.confirmed_latch
@@ -327,18 +329,20 @@ class GraspPlannerNode:
             self.phase_pub.publish(String(data='planning'))
         rospy.loginfo('Solving 5D MINCO grasp mission (%s)', source)
         threading.Thread(
-            target=self._solve_plan, args=(self._planning_generation, source, start, target, prepare, manual),
+            target=self._solve_plan,
+            args=(self._planning_generation, source, start, target, prepare, manual,
+                  self._hover_seed if prepare else None),
             daemon=True,
         ).start()
 
-    def _solve_plan(self, generation, source, start, target, prepare, manual):
+    def _solve_plan(self, generation, source, start, target, prepare, manual, hover_seed):
         # Keep a solve in its own runtime until the flight state accepts it.
         try:
             candidate = PlannerRuntime(self.runtime.cfg, self.runtime.actuator.config)
             pos, vel, yaw, delta, delta_dot = start
             mission = candidate.plan(
                 pos, vel, *target, initial_yaw=yaw, delta0=delta, delta_dot0=delta_dot,
-                obstacles=(), enforce_calibration=True,
+                obstacles=(), enforce_calibration=True, previous_hover=hover_seed,
             )
         except Exception as exc:
             with self._lock:
@@ -370,6 +374,7 @@ class GraspPlannerNode:
                 return
             if prepare:
                 self._prepared_plan = (candidate, start)
+                self._hover_seed = candidate.hover_seed
                 self.phase_pub.publish(String(data='plan_ready'))
                 rospy.loginfo('5D MINCO grasp plan ready (solve=%.1f ms); press 5 to execute', mission.solve_time_ms)
             else:
@@ -377,6 +382,7 @@ class GraspPlannerNode:
 
     def _activate_plan_locked(self, candidate, source, now):
         self._prepared_plan = None
+        self._hover_seed = None
         self.runtime = candidate
         self.trajectory_id += 1
         self.mission_start_time = now
