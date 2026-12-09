@@ -326,11 +326,12 @@ class M2006GraspDetector:
                     self.state = self.STATE_CONFIRMED
                     self._drop_since_s = None
             else:
+                # Debounce requires a continuous stall even if residual current stays high.
+                self._candidate_since_s = None
                 if self.state == self.STATE_CANDIDATE and (
                     self.residual_current_amp < self.cfg.release_current_hysteresis_amp
                     or not in_valid_stroke
                 ):
-                    self._candidate_since_s = None
                     self.state = self.STATE_SEEK
 
         elif self.state == self.STATE_CONFIRMED:

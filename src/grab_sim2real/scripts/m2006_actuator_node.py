@@ -100,6 +100,7 @@ class M2006ActuatorNode:
         self.can_timeout_s = float(_p('can_timeout_s', 0.20))
         self.cmd_timeout_s = float(_p('cmd_timeout_s', 0.25))
         self.max_output_rpm = float(_p('max_output_rpm', 250.0))
+        self.max_open_rpm = min(self.max_output_rpm, float(_p('max_open_rpm', self.max_output_rpm)))
 
         delta_max = _p('delta_max_m', None)
         empty_close = _p('empty_close_delta_m', delta_max)
@@ -172,6 +173,7 @@ class M2006ActuatorNode:
         self.cmd_delta_m = 0.0
         self.cmd_delta_dot_m_s = 0.0
         self.cmd_phase = 'STOP'
+        self.last_control_phase = 'STOP'
         self.last_cmd_mono = 0.0
         self.homing_stage = 'NONE'  # 'NONE', 'SEEK_ENDSTOP', 'RETURN_ZERO'
         self.homing_start_mono = 0.0
@@ -423,36 +425,39 @@ class M2006ActuatorNode:
         hardware_fault = (not can_alive) or jump_fault or snap.thermal_fault
         ready = calibrated and homed and (not hardware_fault)
 
+        if effective_phase != self.last_control_phase:
+            self.pos_pid.reset()
+            if effective_phase in ('OPEN', 'STOP'):
+                self.speed_pid.reset()
+            self.last_control_phase = effective_phase
+
         current_out = 0
         if ready and effective_phase != 'STOP' and not snap.empty_limit:
             max_delta = float(self.mapper.cfg.delta_max_m)
             safe_target_delta = max(0.0, min(max_delta, target_delta))
+            current_limit = snap.allowed_current_raw
 
             if snap.confirmed or effective_phase == 'HOLD':
                 # Continuous hold: gentle positive closing bias capped at safe hold_current_raw
-                hold_rpm_target = 12.0 * float(self.mapper.cfg.direction)
-                current_out = int(round(self.speed_pid.update(
-                    hold_rpm_target - output_rpm, dt, output_limit=snap.allowed_current_raw,
-                )))
-            elif self.command_mode == 'position':
-                pos_rad = self.mapper.counts_to_output_rad(net_counts)
-                target_rad = self.mapper.delta_to_output_rad(safe_target_delta)
-                rpm_cmd = self.pos_pid.update(target_rad - pos_rad, dt)
-                current_out = int(round(self.speed_pid.update(
-                    rpm_cmd - output_rpm, dt, output_limit=snap.allowed_current_raw,
-                )))
+                rpm_cmd = 12.0 * self.mapper.cfg.direction
+                current_limit = min(current_limit, self.detector.cfg.hold_current_raw)
             else:
-                # Soft travel limit guard in velocity mode
-                rate_cmd = target_rate
-                if delta_m >= max_delta and rate_cmd > 0.0:
-                    rate_cmd = 0.0
-                elif delta_m <= 0.0 and rate_cmd < 0.0:
-                    rate_cmd = 0.0
-                rpm_cmd = max(-self.max_output_rpm, min(self.max_output_rpm,
-                              self.mapper.delta_dot_to_output_rpm(rate_cmd)))
-                current_out = int(round(self.speed_pid.update(
-                    rpm_cmd - output_rpm, dt, output_limit=snap.allowed_current_raw,
-                )))
+                rpm_cmd = self.mapper.delta_dot_to_output_rpm(target_rate)
+                if effective_phase == 'CLOSE' or self.command_mode == 'position':
+                    pos_rad = self.mapper.counts_to_output_rad(net_counts)
+                    target_rad = self.mapper.delta_to_output_rad(safe_target_delta)
+                    rpm_position = self.pos_pid.update(target_rad - pos_rad, dt)
+                    # Track the clamped planner position during CLOSE with its rate as feedforward.
+                    rpm_cmd = rpm_cmd + rpm_position if effective_phase == 'CLOSE' else rpm_position
+                rpm_limit = self.max_open_rpm if effective_phase == 'OPEN' else self.max_output_rpm
+                rpm_cmd = max(-rpm_limit, min(rpm_limit, rpm_cmd))
+            closing_rpm = rpm_cmd * self.mapper.cfg.direction
+            if (delta_m >= max_delta and closing_rpm > 0.0) or (delta_m <= 0.0 and closing_rpm < 0.0):
+                rpm_cmd = 0.0
+                self.speed_pid.reset()
+            current_out = int(round(self.speed_pid.update(
+                rpm_cmd - output_rpm, dt, output_limit=current_limit,
+            )))
         elif ready and effective_phase == 'STOP' and self.active_zero_hold and not snap.empty_limit:
             # Active zero-position hold while idle: prevents tensegrity shell & gearbox friction drift!
             # At 0 deg natural equilibrium, holding current is near 0.00~0.08 A (zero heating).

@@ -442,6 +442,31 @@ def test_m2006_current_grasp_detector_spike_empty_confirm_and_drop():
     assert np.isclose(mapper.counts_to_delta_m(net_at_end), 0.1768, atol=1e-5)
 
 
+def test_m2006_fast_close_requires_continuous_stall():
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
+    actuator = profile['actuator']
+    config = CurrentGraspConfig(
+        **actuator['current_grasp'], empty_close_delta_m=actuator['empty_close_delta_m'],
+    )
+    detector = M2006GraspDetector(config)
+    samples = [(0.65, 3900)] * 12 + [(0.01, 3000)] * 4 + [(0.20, 3900)] * 4
+    samples += [(0.0, 3000)] * 6
+    for tick, (speed, current) in enumerate(samples):
+        snapshot = detector.update(
+            stamp_s=tick * 0.01, current_raw=current, delta_m=0.08,
+            delta_dot_m_s=speed, phase_cmd='CLOSE',
+        )
+        assert not snapshot.confirmed
+        assert snapshot.allowed_current_raw == 8500
+
+    snapshot = detector.update(
+        stamp_s=(len(samples) + 1) * 0.01, current_raw=3000, delta_m=0.08,
+        delta_dot_m_s=0.0, phase_cmd='CLOSE',
+    )
+    assert snapshot.confirmed
+    assert snapshot.allowed_current_raw == 2600
+
+
 def test_ctbr_residual_zero_torch_passthrough():
     ckpt = PKG_ROOT / 'config' / 'fixed_full_ctbr_ppo_vehicle1875_500g_v1_step16384.pt'
     assert ckpt.is_file()

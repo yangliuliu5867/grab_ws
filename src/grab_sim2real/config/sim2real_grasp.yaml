@@ -19,7 +19,7 @@ transfer_speed_limit_m_s: 0.80
 lift_through_speed_m_s: 0.25
 loaded_departure_forward_m: 0.35
 yaw_rate_limit_rad_s: 1.20
-require_grasp_confirmation: false
+require_grasp_confirmation: true
 miss_window_timeout_s: 0.45
 closure_timeout_s: 0.65
 
@@ -49,16 +49,17 @@ actuator:
   spool_radius_m: 0.012773             # 0.1768 m / (793.0 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
   delta_max_m: 0.1768                  # Full calibrated travel [m]
   empty_close_delta_m: 0.1768          # Empty end-stop at +793.0 deg [m]
-  v_max_m_s: 0.55                      # Bench-verified 436.8 RPM (0.584 m/s) peak at 3.94A; 0.55 m/s (~411 RPM) safe limit
+  v_max_m_s: 0.65                      # MINCO cable speed limit (~486 output RPM)
   max_output_rpm: 500.0                # M2006 36:1 output shaft ceiling [RPM]
+  max_open_rpm: 411.0                 # Keep OPEN near the previous 0.55 m/s ceiling
   origin_offset_body_m: [0.0, 0.0, 0.0]  # Both localizer and contact model use the yyx origin.
   command_mode: "velocity"
   preclosure_lead_s: 0.08
   entry_gap_margin_m: 0.030
   grip_compression_m: 0.008
-  pos_kp: 80.0
+  pos_kp: 140.0
   pos_kd: 1.0
-  speed_kp: 30.0
+  speed_kp: 35.0
   speed_ki: 0.5
   # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-09 bench log)
   current_grasp:
@@ -79,7 +80,7 @@ actuator:
     drop_current_thresh_amp: 0.95      # Below hold torque -> slip/drop
     slip_stroke_margin_m: 0.008        # Slip past ~640 deg -> object lost!
     drop_confirm_s: 0.12
-    max_close_current_raw: 5000        # 5.0 A peak during fast closure
+    max_close_current_raw: 8500        # Peak CLOSE command used by the bench calibration
     hold_current_raw: 2600             # 2.6 A continuous clamp hold after confirmation (covers 2.28 A tight clamp comfortably)
     open_current_raw: 2500
     thermal_tau_s: 15.0
