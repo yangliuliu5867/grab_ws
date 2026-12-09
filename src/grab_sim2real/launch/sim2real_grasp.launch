@@ -72,7 +72,7 @@
   <!-- 5) Route NMPC attitude commands through the CTBR residual bridge. -->
   <group if="$(arg enable_nmpc)">
     <node pkg="grab_sim2real" type="ctbr_residual_node.py" name="ctbr_residual_node" output="screen">
-      <param name="enable_residual" value="true" />
+      <rosparam>{enable_residual: true}</rosparam>
       <rosparam file="$(arg config_file)" command="load" />
       <param unless="$(eval arg('enable_residual') == 'auto')" name="enable_residual_override"
              value="$(arg enable_residual)" type="bool" />
