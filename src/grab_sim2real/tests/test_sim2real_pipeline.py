@@ -4,6 +4,7 @@ import ast
 import os
 import py_compile
 import xml.etree.ElementTree as ET
+from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -266,6 +267,59 @@ def test_5d_minco_planner_runtime_horizon_and_calibration_gate():
     _, refreshed_act = rt.sample_step(early_t, measured_delta_m=0.)
     assert not refreshed_act.clamping
     assert refreshed_act.delta_target_m <= refreshed.open_delta + 1.e-6
+
+
+@pytest.mark.parametrize(('relative', 'takeoff_xy', 'expected'), [
+    (True, None, [3.5, 0., 1.345]),
+    (True, [0.3, -0.2], [3.8, -0.2, 1.345]),
+    (False, [0.3, -0.2], [2.3, -0.2, .45]),
+])
+def test_planner_node_snapshots_relative_delivery_goal(relative, takeoff_xy, expected):
+    tree = ast.parse((PKG_ROOT / 'scripts' / 'grasp_planner_node.py').read_text())
+    node_class = next(node for node in tree.body if isinstance(node, ast.ClassDef))
+    method = next(node for node in node_class.body if getattr(node, 'name', '') == '_queue_plan_locked')
+    namespace = dict(
+        rospy=SimpleNamespace(Time=SimpleNamespace(now=lambda: 0), loginfo=lambda *args: None),
+        threading=SimpleNamespace(Thread=lambda **kwargs: SimpleNamespace(start=lambda: calls.append(kwargs))),
+    )
+    exec(compile(ast.Module(body=[method], type_ignores=[]), '<planner method>', 'exec'), namespace)
+    calls = []
+    node = SimpleNamespace(
+        _planning=False, mission_start_time=None, _readiness_error=lambda now: None,
+        _start_state=lambda: (), target_center=np.array([1.5, 0., .895]),
+        target_yaw=.7, delivery_goal=np.array([2., 0., .45]),
+        delivery_goal_relative_to_target=relative, static_target_xy_from_takeoff=takeoff_xy is not None,
+        takeoff_xy=np.asarray(takeoff_xy), _prepared_plan=object(), _planning_generation=0,
+        _solve_plan=None, _hover_seed=None,
+    )
+    namespace['_queue_plan_locked'](node, 'test')
+    target = calls[0]['args'][3]
+    np.testing.assert_allclose(target[2], expected)
+    np.testing.assert_allclose(node.target_center, [1.5, 0., .895])
+    np.testing.assert_allclose(node.delivery_goal, [2., 0., .45])
+    assert target[1] == .7
+
+
+def test_nokov_real_box_profile_plans_above_loaded_envelope():
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
+    planner = PlannerConfig(**{field.name: profile[field.name] for field in fields(PlannerConfig)
+                               if field.name in profile})
+    actuator = ActuatorConfig(**{field.name: profile['actuator'][field.name] for field in fields(ActuatorConfig)
+                                 if field.name in profile['actuator']})
+    runtime = PlannerRuntime(planner, actuator)
+    center = np.asarray(profile['target_center_m'])
+    assert planner.table_height_m == .85
+    assert center[2] == pytest.approx(planner.table_height_m + planner.box_half_size_m[2])
+    assert profile['delivery_goal_relative_to_target'] is True
+    np.testing.assert_allclose(profile['delivery_goal_m'], [2., 0., .45])
+    with pytest.raises(ValueError, match='Delivery goal lies outside the loaded flight envelope'):
+        runtime.plan([0., 0., 1.4], [0., 0., 0.], center, 0., center + [2., 0., .40],
+                     enforce_calibration=True)
+    goal = center + profile['delivery_goal_m']
+    mission = runtime.plan([0., 0., 1.4], [0., 0., 0.], center, 0., goal,
+                           initial_yaw=0., enforce_calibration=True)
+    assert mission.end_time > mission.grasp_time > 0.
+    np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1.e-8)
 
 
 def test_closed_loop_grasp_state_machine_confirmation_miss_and_drop():

@@ -71,6 +71,7 @@ class GraspPlannerNode:
         self.target_yaw = float(rospy.get_param('~target_yaw_rad', 0.0))
         self.target_vel = np.zeros(3, dtype=float)
         self.delivery_goal = np.asarray(rospy.get_param('~delivery_goal_m', [2.6, 0.0, 1.0]), dtype=float)
+        self.delivery_goal_relative_to_target = bool(rospy.get_param('~delivery_goal_relative_to_target', False))
         self.rate_hz = float(rospy.get_param('~publish_rate_hz', 50.0))
         self.frame_id = str(rospy.get_param('~frame_id', 'world'))
         self.state_timeout_s = float(rospy.get_param('~state_timeout_s', 0.25))
@@ -322,7 +323,10 @@ class GraspPlannerNode:
         delivery_goal = self.delivery_goal.copy()
         if self.static_target_xy_from_takeoff:
             target_center[:2] += self.takeoff_xy
-            delivery_goal[:2] += self.takeoff_xy
+            if not self.delivery_goal_relative_to_target:
+                delivery_goal[:2] += self.takeoff_xy
+        if self.delivery_goal_relative_to_target:
+            delivery_goal += target_center
         target = target_center, self.target_yaw, delivery_goal
         self._planning = True
         if self._prepared_plan is None:
