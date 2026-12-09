@@ -10,7 +10,7 @@ estimator:
   # of R_FCU<-yyx from the hover calibration (the latter converts yyx vectors to FLU).
   mocap_marker_to_body_rpy_deg: [0.405692617103, 29.491479065134, -8.627965505762]
   mocap_to_world_xyz: [0.0, 0.0, 0.0]
-  mocap_to_world_yaw_deg: 0.0
+  mocap_to_world_yaw_deg: 180.0
 
 # Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
 grasp_speed_m_s: 0.40
@@ -95,7 +95,7 @@ mocap:
   align_samples: 20
   max_pair_dt_s: 0.05
   mocap_to_odom_xyz: [0.0, 0.0, 0.0]
-  mocap_to_odom_yaw_deg: 0.0
+  mocap_to_odom_yaw_deg: 180.0
   marker_to_box_offset_body_m: [0.0, 0.0, 0.0]  # TODO: target marker rigid-body origin -> box geometric grasp center [m]
   ema_alpha: 0.35
   vel_ema_alpha: 0.25
