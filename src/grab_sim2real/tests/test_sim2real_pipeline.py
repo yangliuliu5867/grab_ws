@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import os
 import py_compile
 import xml.etree.ElementTree as ET
@@ -269,16 +270,12 @@ def test_5d_minco_planner_runtime_horizon_and_calibration_gate():
     assert refreshed_act.delta_target_m <= refreshed.open_delta + 1.e-6
 
 
-@pytest.mark.parametrize(('relative', 'takeoff_xy', 'expected'), [
-    (True, None, [3.5, 0., 1.345]),
-    (True, [0.3, -0.2], [3.8, -0.2, 1.345]),
-    (False, [0.3, -0.2], [2.3, -0.2, .45]),
-])
-def test_planner_node_snapshots_relative_delivery_goal(relative, takeoff_xy, expected):
+def _queue_planner_target(**overrides):
     tree = ast.parse((PKG_ROOT / 'scripts' / 'grasp_planner_node.py').read_text())
     node_class = next(node for node in tree.body if isinstance(node, ast.ClassDef))
     method = next(node for node in node_class.body if getattr(node, 'name', '') == '_queue_plan_locked')
     namespace = dict(
+        math=math,
         rospy=SimpleNamespace(Time=SimpleNamespace(now=lambda: 0), loginfo=lambda *args: None),
         threading=SimpleNamespace(Thread=lambda **kwargs: SimpleNamespace(start=lambda: calls.append(kwargs))),
     )
@@ -287,17 +284,48 @@ def test_planner_node_snapshots_relative_delivery_goal(relative, takeoff_xy, exp
     node = SimpleNamespace(
         _planning=False, mission_start_time=None, _readiness_error=lambda now: None,
         _start_state=lambda: (), target_center=np.array([1.5, 0., .895]),
-        target_yaw=.7, delivery_goal=np.array([2., 0., .45]),
-        delivery_goal_relative_to_target=relative, static_target_xy_from_takeoff=takeoff_xy is not None,
-        takeoff_xy=np.asarray(takeoff_xy), _prepared_plan=object(), _planning_generation=0,
+        target_yaw=.7, symmetric_target_yaw=False, delivery_goal=np.array([2., 0., .45]),
+        delivery_goal_relative_to_target=True, static_target_xy_from_takeoff=False,
+        takeoff_xy=None, _prepared_plan=object(), _planning_generation=0,
         _solve_plan=None, _hover_seed=None,
     )
+    vars(node).update(overrides)
     namespace['_queue_plan_locked'](node, 'test')
-    target = calls[0]['args'][3]
+    return calls[0]['args'][3], node
+
+
+@pytest.mark.parametrize(('relative', 'takeoff_xy', 'expected'), [
+    (True, None, [3.5, 0., 1.345]),
+    (True, [0.3, -0.2], [3.8, -0.2, 1.345]),
+    (False, [0.3, -0.2], [2.3, -0.2, .45]),
+])
+def test_planner_node_snapshots_relative_delivery_goal(relative, takeoff_xy, expected):
+    target, node = _queue_planner_target(
+        delivery_goal_relative_to_target=relative, static_target_xy_from_takeoff=takeoff_xy is not None,
+        takeoff_xy=np.asarray(takeoff_xy),
+    )
     np.testing.assert_allclose(target[2], expected)
     np.testing.assert_allclose(node.target_center, [1.5, 0., .895])
     np.testing.assert_allclose(node.delivery_goal, [2., 0., .45])
     assert target[1] == .7
+
+
+@pytest.mark.parametrize(('symmetric', 'start_xy', 'start_yaw', 'expected_yaw'), [
+    (True, (0.3, 0.3), .04, math.pi - 3.092),
+    (False, (0.3, 0.3), .04, -3.092),
+    (True, (0.3, 0.3), math.pi, math.pi - 3.092),
+    (True, (1.85, .34), math.pi, -3.092),
+    (True, (2.05, .34), .04, math.pi - 3.092),
+])
+def test_planner_node_aligns_symmetric_target_yaw(symmetric, start_xy, start_yaw, expected_yaw):
+    start = np.array([*start_xy, 1.4]), np.zeros(3), start_yaw, 0., 0.
+    target, node = _queue_planner_target(
+        _start_state=lambda: start, target_center=np.array([1.95, .34, .895]),
+        target_yaw=-3.092, symmetric_target_yaw=symmetric,
+    )
+    assert target[1] == pytest.approx(expected_yaw)
+    np.testing.assert_allclose(target[2], [3.95, .34, 1.345])
+    assert node.target_yaw == -3.092
 
 
 def test_nokov_real_box_profile_plans_above_loaded_envelope():
@@ -310,6 +338,7 @@ def test_nokov_real_box_profile_plans_above_loaded_envelope():
     center = np.asarray(profile['target_center_m'])
     assert planner.table_height_m == .85
     assert center[2] == pytest.approx(planner.table_height_m + planner.box_half_size_m[2])
+    assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True
     np.testing.assert_allclose(profile['delivery_goal_m'], [2., 0., .45])
     with pytest.raises(ValueError, match='Delivery goal lies outside the loaded flight envelope'):
@@ -662,6 +691,7 @@ def test_roslaunch_pose_source_routing(monkeypatch):
 
     nokov_grasp_profile = PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml'
     nodes, params = load(SIM2REAL_LAUNCH, f'config_file:={nokov_grasp_profile}')
+    assert params['/grasp_planner_node/symmetric_target_yaw'] is True
     assert '/mocap_target_bridge/mocap_target_topic' not in params
     assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/box/pose'
     nodes, params = load(

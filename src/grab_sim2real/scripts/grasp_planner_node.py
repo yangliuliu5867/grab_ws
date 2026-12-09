@@ -69,6 +69,7 @@ class GraspPlannerNode:
 
         self.target_center = np.asarray(rospy.get_param('~target_center_m', [1.5, 0.0, 0.45]), dtype=float)
         self.target_yaw = float(rospy.get_param('~target_yaw_rad', 0.0))
+        self.symmetric_target_yaw = bool(rospy.get_param('~symmetric_target_yaw', False))
         self.target_vel = np.zeros(3, dtype=float)
         self.delivery_goal = np.asarray(rospy.get_param('~delivery_goal_m', [2.6, 0.0, 1.0]), dtype=float)
         self.delivery_goal_relative_to_target = bool(rospy.get_param('~delivery_goal_relative_to_target', False))
@@ -327,7 +328,15 @@ class GraspPlannerNode:
                 delivery_goal[:2] += self.takeoff_xy
         if self.delivery_goal_relative_to_target:
             delivery_goal += target_center
-        target = target_center, self.target_yaw, delivery_goal
+        target_yaw = self.target_yaw
+        if self.symmetric_target_yaw:
+            start_pos, _, start_yaw, _, _ = start
+            dx, dy = target_center[:2] - start_pos[:2]
+            ref_yaw = math.atan2(dy, dx) if math.hypot(dx, dy) > 0.20 else start_yaw
+            candidates = (math.remainder(target_yaw, math.tau),
+                          math.remainder(target_yaw + math.pi, math.tau))
+            target_yaw = min(candidates, key=lambda yaw: abs(math.remainder(yaw - ref_yaw, math.tau)))
+        target = target_center, target_yaw, delivery_goal
         self._planning = True
         if self._prepared_plan is None:
             self.phase_pub.publish(String(data='planning'))
