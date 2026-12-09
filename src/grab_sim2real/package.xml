@@ -26,4 +26,5 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>mavros_msgs</exec_depend>
   <exec_depend>quadrotor_msgs</exec_depend>
+  <exec_depend>vrpn_client_ros</exec_depend>
 </package>

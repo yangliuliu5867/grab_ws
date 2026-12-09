@@ -1,4 +1,4 @@
-"""Calibrated rod-bottom coordinates relative to the body control origin."""
+"""Calibrated jaw contact coordinates relative to the body control origin."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -21,10 +21,8 @@ class WinchKinematics:
                        origin_offset_body_m=(0.0, 0.0, 0.0)) -> WinchKinematics:
         """Return a new WinchKinematics adjusted for real stroke/speed and FCU->winch-origin offset.
 
-        `joint_opt_winch_calibration.json` expresses jaw tip coordinates in the
-        `lidar_imu` frame (`p_tip^L(delta)`). When PX4 / mocap tracks a body control
-        origin `B` with translation `t_BL = origin_offset_body_m` (vector from `B` to
-        the calibration origin `L` in body frame), `p_tip^B(delta) = t_BL + p_tip^L(delta)`.
+        `origin_offset_body_m` points from the control origin to the calibration
+        origin, expressed in body axes. In dual-mocap mode both use the yyx origin.
         """
         coeffs = self.coefficients.copy()
         offset = np.asarray(origin_offset_body_m, dtype=float).reshape(3)

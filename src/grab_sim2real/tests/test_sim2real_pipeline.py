@@ -536,26 +536,37 @@ def test_roslaunch_pose_source_routing(monkeypatch):
         roslaunch.xmlloader.XmlLoader().load(str(path), config, argv=list(args), verbose=False)
         return {node.name: node for node in config.nodes}, {key: param.value for key, param in config.params.items()}
 
-    for args, source, alignment in (
-        ((), '0', False),
-        (('pose_source:=1',), '1', None),
-        (('pose_source:=1', 'use_mocap_target:=true'), '1', True),
-        (('use_mocap_target:=false',), '0', None),
-        (('pose_source:=1', 'localization_source:=mocap'), 'mocap', False),
-        (('localization_source:=lidar', 'use_mocap_target:=true'), 'lidar', True),
+    for args, source, alignment, vrpn in (
+        ((), '0', False, True),
+        (('pose_source:=1',), '1', None, False),
+        (('pose_source:=1', 'use_mocap_target:=true'), '1', True, False),
+        (('use_mocap_target:=false',), '0', None, True),
+        (('pose_source:=1', 'localization_source:=mocap'), 'mocap', False, True),
+        (('localization_source:=lidar', 'use_mocap_target:=true'), 'lidar', True, False),
+        (('enable_vrpn:=false',), '0', False, False),
+        (('pose_source:=1', 'enable_vrpn:=true'), '1', None, True),
     ):
         nodes, params = load(SIM2REAL_LAUNCH, *args)
         assert params['/px4_estimator/pose_source'] == source
+        assert dict(nodes['px4_estimator'].remap_args)['~mocap_pose'] == '/vrpn_client_node/yyx/pose'
         assert params['/px4_estimator/estimator/mocap_to_world_xyz'] == estimator_config['mocap_to_world_xyz']
+        assert params['/px4_estimator/estimator/mocap_marker_to_body_rpy_deg'] == estimator_config['mocap_marker_to_body_rpy_deg']
+        assert ('vrpn_client_node' in nodes) is vrpn
+        if vrpn:
+            assert params['/vrpn_client_node/server'] == '192.168.1.15'
         assert ('mocap_target_bridge' in nodes) is (alignment is not None)
         if alignment is not None:
             assert params['/mocap_target_bridge/auto_align_on_startup'] is alignment
+            assert params['/mocap_target_bridge/mocap_target_topic'] == '/vrpn_client_node/target_box/pose'
 
     nodes, params = load(SIM2REAL_LAUNCH, 'enable_residual:=true')
     assert params['/ctbr_residual_node/enable_residual_override'] is True
     nodes, params = load(SWARM_LAUNCH)
     assert 'px4_estimator' not in nodes
     assert params['/swarm_user_cmd/pose_source'] == '0'
+    assert params['/swarm_user_cmd/mocap_vehicle_topic'] == '/vrpn_client_node/yyx/pose'
+    nodes, params = load(SWARM_LAUNCH, 'start_estimator:=true')
+    assert params['/px4_estimator/estimator/mocap_marker_to_body_rpy_deg'] == estimator_config['mocap_marker_to_body_rpy_deg']
     nodes, params = load(SWARM_LAUNCH, 'pose_source:=1', 'start_estimator:=true')
     assert len(nodes) == 2
     assert params['/swarm_user_cmd/pose_source'] == params['/px4_estimator/pose_source'] == '1'

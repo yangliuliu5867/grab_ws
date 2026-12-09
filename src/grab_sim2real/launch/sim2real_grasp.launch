@@ -16,7 +16,9 @@
   <arg name="selected_pose_source"
        value="$(eval arg('localization_source') if arg('localization_source') != '' else arg('pose_source'))" />
   <arg name="mocap_target_topic" default="/vrpn_client_node/target_box/pose" />
-  <arg name="mocap_vehicle_topic" default="/vrpn_client_node/drone/pose" />
+  <arg name="mocap_vehicle_topic" default="/vrpn_client_node/yyx/pose" />
+  <arg name="enable_vrpn" default="$(eval str(arg('selected_pose_source')) in ['0', 'mocap'])" />
+  <arg name="vrpn_server" default="192.168.1.15" />
   <arg name="hover_altitude" default="1.20" />
   <arg name="lidar_odom_topic" default="/aft_mapped_to_init" />
   <arg name="lidar_to_body_pitch_deg" default="-25.3" />
@@ -24,6 +26,10 @@
 
   <!-- Global vehicle & NMPC parameters (1.875 kg baseline) -->
   <rosparam file="$(find real_flight_bringup)/config/vehicle.yaml" command="load" />
+
+  <include if="$(arg enable_vrpn)" file="$(find vrpn_client_ros)/launch/sample.launch">
+    <arg name="server" value="$(arg vrpn_server)" />
+  </include>
 
   <!-- 1) Drone external localization -> PX4 /mavros/vision_pose/pose ('mocap' by default, 'lidar' optional) -->
   <include file="$(find real_flight_bringup)/launch/localization.launch">

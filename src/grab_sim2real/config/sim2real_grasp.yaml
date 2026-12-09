@@ -5,8 +5,10 @@ payload_mass_kg: 0.30
 # External localization extrinsics for px4_estimator
 # Set launch argument `pose_source` to 0 (Mocap) or 1 (LiDAR).
 estimator:
-  mocap_marker_to_body_xyz: [0.0, 0.0, 0.0]      # TODO: calibrate drone VRPN rigid-body origin -> FCU origin [m]
-  mocap_marker_to_body_rpy_deg: [0.0, 0.0, 0.0]  # TODO: calibrate drone VRPN rigid-body axes -> FCU FLU axes [deg]
+  mocap_marker_to_body_xyz: [0.0, 0.0, 0.0]      # Body control origin is the yyx rigid-body origin [m].
+  # q_world_body = q_world_yyx * q_yyx_body. This Rz Ry Rx rotation is the inverse
+  # of R_FCU<-yyx from the hover calibration (the latter converts yyx vectors to FLU).
+  mocap_marker_to_body_rpy_deg: [0.405692617103, 29.491479065134, -8.627965505762]
   mocap_to_world_xyz: [0.0, 0.0, 0.0]
   mocap_to_world_yaw_deg: 0.0
 
@@ -17,7 +19,7 @@ transfer_speed_limit_m_s: 0.80
 lift_through_speed_m_s: 0.25
 loaded_departure_forward_m: 0.35
 yaw_rate_limit_rad_s: 1.20
-require_grasp_confirmation: true
+require_grasp_confirmation: false
 miss_window_timeout_s: 0.45
 closure_timeout_s: 0.65
 
@@ -40,7 +42,7 @@ actuator:
   motor_id: 1
   gear_ratio: 36.0
   direction: 1                         # Verified: +deg (+0 -> +793.0 deg) closes jaws, +current_raw applies closing torque
-  calibrated: true                     # Bench angle-current curve calibrated (1.0 s full stroke => v_max = 0.1768 m/s)
+  calibrated: true                     # Bench-calibrated angle-current curve
   allow_uncalibrated_dry_run: false
   dry_run_sim: false
   auto_zero_on_first_feedback: false   # Call `rosservice call /grab_sim2real/zero_actuator` with jaws fully open before arming!
@@ -49,8 +51,7 @@ actuator:
   empty_close_delta_m: 0.1768          # Empty end-stop at +793.0 deg [m]
   v_max_m_s: 0.55                      # Bench-verified 436.8 RPM (0.584 m/s) peak at 3.94A; 0.55 m/s (~411 RPM) safe limit
   max_output_rpm: 500.0                # M2006 36:1 output shaft ceiling [RPM]
-  # Vector from FCU/mocap body origin B to `lidar_imu` origin L (where joint_opt_winch_calibration.json was calibrated)
-  origin_offset_body_m: [0.0, 0.0, 0.0]  # TODO: measure [dx, dy, dz] from FCU control origin to lidar_imu in mocap mode
+  origin_offset_body_m: [0.0, 0.0, 0.0]  # Both localizer and contact model use the yyx origin.
   command_mode: "velocity"
   preclosure_lead_s: 0.08
   entry_gap_margin_m: 0.030
@@ -89,7 +90,7 @@ actuator:
 # keep `auto_align_on_startup: false` so single/async alignment noise is not frozen into the target frame!
 mocap:
   mocap_target_topic: "/vrpn_client_node/target_box/pose"
-  mocap_vehicle_topic: "/vrpn_client_node/drone/pose"
+  mocap_vehicle_topic: "/vrpn_client_node/yyx/pose"
   auto_align_on_startup: false
   align_samples: 20
   max_pair_dt_s: 0.05
