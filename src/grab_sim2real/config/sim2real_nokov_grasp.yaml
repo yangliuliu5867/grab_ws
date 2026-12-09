@@ -1,0 +1,116 @@
+# Real-vehicle Sim2Real configuration (1.875 kg empty mass, dual-mocap dynamic grasping)
+vehicle_mass_kg: 1.875
+payload_mass_kg: 0.30
+
+# External localization extrinsics for px4_estimator
+# Set launch argument `pose_source` to 0 (Mocap) or 1 (LiDAR).
+estimator:
+  mocap_marker_to_body_xyz: [0.0, 0.0, 0.0]      # Body control origin is the yyx rigid-body origin [m].
+  # q_world_body = q_world_yyx * q_yyx_body. This Rz Ry Rx rotation is the inverse
+  # of R_FCU<-yyx from the hover calibration (the latter converts yyx vectors to FLU).
+  mocap_marker_to_body_rpy_deg: [0.405692617103, 29.491479065134, -8.627965505762]
+  mocap_to_world_xyz: [0.0, 0.0, 0.0]
+  mocap_to_world_yaw_deg: 0.0
+
+# Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
+grasp_speed_m_s: 0.40
+approach_speed_limit_m_s: 1.20
+transfer_speed_limit_m_s: 0.80
+lift_through_speed_m_s: 0.25
+loaded_departure_forward_m: 0.35
+yaw_rate_limit_rad_s: 1.20
+require_grasp_confirmation: false
+miss_window_timeout_s: 0.45
+closure_timeout_s: 0.65
+
+# Target geometry & defaults
+use_static_target_without_mocap: false
+table_height_m: 0.0
+box_half_size_m: [0.04, 0.04, 0.04]
+target_center_m: [1.5, 0.0, 0.45]
+target_yaw_rad: 0.0
+delivery_goal_m: [2.6, 0.0, 1.0]
+grip_friction: 1.1
+grip_stiffness: 300.0
+preload_force_n: 12.0
+flight_radius_m: 3.5
+
+# Actuator / Winch interface (DJI M2006 + C610 over SocketCAN)
+# Bench-calibrated on 2026-12-09 from unloaded (00:49:47, full close 793.0 deg) & loaded (18:48:24) logs.
+actuator:
+  motor_type: "dji_m2006_c610"
+  can_interface: "can0"
+  motor_id: 1
+  gear_ratio: 36.0
+  direction: 1                         # Verified: +deg (+0 -> +793.0 deg) closes jaws, +current_raw applies closing torque
+  calibrated: true                     # Bench-calibrated angle-current curve
+  allow_uncalibrated_dry_run: false
+  dry_run_sim: false
+  auto_zero_on_first_feedback: false   # Call `rosservice call /grab_sim2real/zero_actuator` with jaws fully open before arming!
+  spool_radius_m: 0.012773             # 0.1768 m / (793.0 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
+  delta_max_m: 0.1768                  # Full calibrated travel [m]
+  empty_close_delta_m: 0.1768          # Empty end-stop at +793.0 deg [m]
+  v_max_m_s: 0.55                      # Bench-verified 436.8 RPM (0.584 m/s) peak at 3.94A; 0.55 m/s (~411 RPM) safe limit
+  max_output_rpm: 500.0                # M2006 36:1 output shaft ceiling [RPM]
+  origin_offset_body_m: [0.0, 0.0, 0.0]  # Both localizer and contact model use the yyx origin.
+  command_mode: "velocity"
+  preclosure_lead_s: 0.08
+  entry_gap_margin_m: 0.030
+  grip_compression_m: 0.008
+  pos_kp: 80.0
+  pos_kd: 1.0
+  speed_kp: 30.0
+  speed_ki: 0.5
+  # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-09 bench log)
+  current_grasp:
+    lpf_cutoff_hz: 15.0
+    coulomb_friction_amp: 0.25
+    viscous_amp_per_m_s: 0.80
+    # Real measured empty tensegrity elastic current I_empty(pos_deg):
+    empty_baseline_deg_knots: [0.0, 184.3, 362.5, 534.5, 793.0]
+    empty_baseline_amp_knots: [0.01, 0.19, 0.51, 0.78, 1.33]
+    startup_blanking_s: 0.07
+    contact_current_thresh_amp: 0.70   # Net residual delta_I = I_fb - I_empty(pos) >= 0.70 A (object-width agnostic!)
+    min_absolute_current_amp: 1.05     # Supports wide objects clamped early (~120..200 deg) up to narrow (~625 deg)
+    release_current_hysteresis_amp: 0.45
+    stall_speed_thresh_m_s: 0.035
+    contact_delta_min_m: 0.015         # >= ~57 deg (supports wide objects up to ~19 cm)
+    empty_stroke_margin_m: 0.011       # <= ~629 deg (supports narrow objects down to ~6.8 cm while rejecting 671 deg empty end-stop)
+    confirm_hold_s: 0.06
+    drop_current_thresh_amp: 0.95      # Below hold torque -> slip/drop
+    slip_stroke_margin_m: 0.008        # Slip past ~640 deg -> object lost!
+    drop_confirm_s: 0.12
+    max_close_current_raw: 5000        # 5.0 A peak during fast closure
+    hold_current_raw: 2600             # 2.6 A continuous clamp hold after confirmation (covers 2.28 A tight clamp comfortably)
+    open_current_raw: 2500
+    thermal_tau_s: 15.0
+    thermal_limit_a2s: 110.0
+
+# Motion capture target localization bridge
+# NOTE: When both drone and target use the same VRPN world (`pose_source:=0`),
+# keep `auto_align_on_startup: false` so single/async alignment noise is not frozen into the target frame!
+mocap:
+  mocap_target_topic: "/vrpn_client_node/target_box/pose"
+  mocap_vehicle_topic: "/vrpn_client_node/yyx/pose"
+  auto_align_on_startup: false
+  align_samples: 20
+  max_pair_dt_s: 0.05
+  mocap_to_odom_xyz: [0.0, 0.0, 0.0]
+  mocap_to_odom_yaw_deg: 0.0
+  marker_to_box_offset_body_m: [0.0, 0.0, 0.0]  # TODO: target marker rigid-body origin -> box geometric grasp center [m]
+  ema_alpha: 0.35
+  vel_ema_alpha: 0.25
+  max_jump_m: 0.30
+  reacquire_after_rejects: 5
+  timeout_s: 0.25
+
+# CTBR PPO residual safety bridge (keep enable_residual=false for initial pure-NMPC shakeout;
+# enabling residual in sim2real_grasp.launch automatically sets nmpc_ndob_enable=false to match observer_mode="none")
+enable_residual: false
+control_dt_s: 0.02
+hover_thrust: 0.47
+gravity: 9.8015
+min_throttle: 0.05
+max_throttle: 0.90
+rate_limit_rad_s: [-3.14, 3.14]
+obs_timeout_s: 0.15
