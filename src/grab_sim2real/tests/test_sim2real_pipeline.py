@@ -533,7 +533,7 @@ def test_ros1_configs_launch_and_python38_compatibility():
     assert len(cfg['actuator']['current_grasp']['empty_baseline_deg_knots']) == 5
     for name in ('sim2real_grasp', 'sim2real_nokov_grasp', 'sim2real_nokov_empty_grasp'):
         profile = yaml.safe_load((PKG_ROOT / 'config' / f'{name}.yaml').read_text())
-        assert profile['enable_residual'] is (name != 'sim2real_nokov_empty_grasp')
+        assert profile['enable_residual'] is (name == 'sim2real_grasp')
 
     launches = {path: ET.parse(path).getroot() for path in SRC_ROOT.rglob('*.launch')}
     assert all(root.tag == 'launch' for root in launches.values())
@@ -603,7 +603,19 @@ def test_roslaunch_pose_source_routing(monkeypatch):
         assert ('mocap_target_bridge' in nodes) is (alignment is not None)
         if alignment is not None:
             assert params['/mocap_target_bridge/auto_align_on_startup'] is alignment
-            assert params['/mocap_target_bridge/mocap_target_topic'] == '/vrpn_client_node/target_box/pose'
+            assert '/mocap_target_bridge/mocap_target_topic' not in params
+            assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/target_box/pose'
+
+    nokov_grasp_profile = PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml'
+    nodes, params = load(SIM2REAL_LAUNCH, f'config_file:={nokov_grasp_profile}')
+    assert '/mocap_target_bridge/mocap_target_topic' not in params
+    assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/box/pose'
+    nodes, params = load(
+        SIM2REAL_LAUNCH,
+        f'config_file:={nokov_grasp_profile}',
+        'mocap_target_topic:=/vrpn_client_node/custom_box/pose',
+    )
+    assert params['/mocap_target_bridge/mocap_target_topic'] == '/vrpn_client_node/custom_box/pose'
 
     empty_profile = PKG_ROOT / 'config' / 'sim2real_nokov_empty_grasp.yaml'
     empty_config_arg = f'config_file:={empty_profile}'

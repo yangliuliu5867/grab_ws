@@ -1,6 +1,6 @@
 # Real-vehicle Sim2Real configuration (1.875 kg empty mass, dual-mocap dynamic grasping)
 vehicle_mass_kg: 1.875
-payload_mass_kg: 0.30
+payload_mass_kg: 0.20
 
 # External localization extrinsics for px4_estimator
 # Set launch argument `pose_source` to 0 (Mocap) or 1 (LiDAR).
@@ -26,7 +26,7 @@ closure_timeout_s: 0.65
 # Target geometry & defaults
 use_static_target_without_mocap: false
 table_height_m: 0.0
-box_half_size_m: [0.04, 0.04, 0.04]
+box_half_size_m: [0.075, 0.045, 0.045]
 target_center_m: [1.5, 0.0, 0.45]
 target_yaw_rad: 0.0
 delivery_goal_m: [2.6, 0.0, 1.0]
@@ -91,22 +91,27 @@ actuator:
 # NOTE: When both drone and target use the same VRPN world (`pose_source:=0`),
 # keep `auto_align_on_startup: false` so single/async alignment noise is not frozen into the target frame!
 mocap:
-  mocap_target_topic: "/vrpn_client_node/target_box/pose"
+  mocap_target_topic: "/vrpn_client_node/box/pose"
   mocap_vehicle_topic: "/vrpn_client_node/yyx/pose"
   auto_align_on_startup: false
   align_samples: 20
   max_pair_dt_s: 0.05
   mocap_to_odom_xyz: [0.0, 0.0, 0.0]
   mocap_to_odom_yaw_deg: 180.0
-  marker_to_box_offset_body_m: [0.0, 0.0, 0.0]  # TODO: target marker rigid-body origin -> box geometric grasp center [m]
+  marker_to_box_offset_body_m: [0.0, 0.0, 0.0]
   ema_alpha: 0.35
   vel_ema_alpha: 0.25
   max_jump_m: 0.30
   reacquire_after_rejects: 5
   timeout_s: 0.25
 
-# CTBR PPO residual bridge
-enable_residual: true
+# Start with NMPC alone (pure NMPC without CTBR PPO residual).
+enable_residual: false
+# PX4 read approximately 2 degrees less roll than converted Nokov poses
+# both on the ground and in flight. Apply this trim only in the NMPC model.
+nmpc_model_roll_trim_deg: 2.0
+nmpc_Qposy: 100.0
+nmpc_Qquatz: 12.0
 control_dt_s: 0.02
 hover_thrust: 0.47
 gravity: 9.8015

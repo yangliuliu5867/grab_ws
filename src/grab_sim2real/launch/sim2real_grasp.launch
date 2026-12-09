@@ -15,7 +15,7 @@
   <arg name="localization_source" default="" />
   <arg name="selected_pose_source"
        value="$(eval arg('localization_source') if arg('localization_source') != '' else arg('pose_source'))" />
-  <arg name="mocap_target_topic" default="/vrpn_client_node/target_box/pose" />
+  <arg name="mocap_target_topic" default="" />
   <arg name="mocap_vehicle_topic" default="/vrpn_client_node/yyx/pose" />
   <arg name="enable_vrpn" default="$(eval str(arg('selected_pose_source')) in ['0', 'mocap'])" />
   <arg name="vrpn_server" default="192.168.1.15" />
@@ -45,7 +45,8 @@
         pkg="grab_sim2real" type="mocap_target_bridge.py"
         name="mocap_target_bridge" output="screen">
     <rosparam file="$(arg config_file)" command="load" />
-    <param name="mocap_target_topic" value="$(arg mocap_target_topic)" />
+    <param unless="$(eval arg('mocap_target_topic') == '')" name="mocap_target_topic"
+           value="$(arg mocap_target_topic)" />
     <param name="mocap_vehicle_topic" value="$(arg mocap_vehicle_topic)" />
     <!-- Only auto-align when drone uses drifted/unaligned LiDAR frame; dual-mocap shares one VRPN frame -->
     <param name="auto_align_on_startup" value="$(eval str(arg('selected_pose_source')) in ['1', 'lidar'])" />

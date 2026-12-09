@@ -25,7 +25,10 @@ class MocapTargetBridgeNode:
         mcfg = rospy.get_param('~mocap', {})
 
         def _p(key, default):
-            return rospy.get_param('~' + key, mcfg.get(key, default))
+            val = rospy.get_param('~' + key, None)
+            if val is not None and val != '':
+                return val
+            return mcfg.get(key, default)
 
         cfg = MocapTargetConfig(
             mocap_to_odom_xyz=tuple(_p('mocap_to_odom_xyz', [0.0, 0.0, 0.0])),
