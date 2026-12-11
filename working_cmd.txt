@@ -31,9 +31,17 @@ roslaunch mavros px4.launch fcu_url:=/dev/ttyACM0:921600
 cd ~/grab_ws && source devel/setup.bash
 roslaunch grab_sim2real sim2real_grasp.launch
 
-# 5) 地面未解锁且空爪无物体时：一键自动消除张拉整体零点漂移（自动闭合到1.82A终点锚定670.7° -> 主动退回真0.0°并锁零！）
+# 5) 地面未解锁、空爪无物体时，用左右端头动捕回零。
+# 默认 0° 距离为 0.212702 m，取自 hover_calib_20261209_190020.bag 中 tipleft 和 tipright 刚体原点的三维距离。
+# 来源包 SHA-256：ee5604e314294ba3b1737e4b1e5a86c0f560ea818b9b3e65ddabf818a61ff60f
+# 每次上电调用下方服务，等待 mocap homing complete。
 rosservice call /grab_sim2real/home_actuator
-# （备选：若你已手动将爪子完全拉开到真零点，也可直接清零：rosservice call /grab_sim2real/zero_actuator）
+# 双端头话题默认是 /vrpn_client_node/tipleft/pose 和 /vrpn_client_node/tipright/pose。
+# 名称不同时可通过 actuator/home_left_tip_topic 和 actuator/home_right_tip_topic 修改。
+# 如果更换端头标记或机构，先在已知零位调用 /grab_sim2real/teach_open_gap。该服务将实测距离保存到
+# ~/.ros/m2006_open_gap_m。这个文件存在时优先于 YAML 默认值，通常无须创建。
+# 回零后，编码器以新零位计算收绳量 δ。joint_opt_winch_calibration.json 的三次曲线由动捕端头几何
+# 与收绳量拟合，MINCO 用 δ 求两侧接触点。反馈电流结合空爪曲线、收绳速度和行程用于判抓。
 
 # 6) 启动状态监控与 FSM 键盘指令终端 (核对标题栏定位源、原始位姿、PX4 Local 和抓取所需状态)
 cd ~/grab_ws && source devel/setup.bash

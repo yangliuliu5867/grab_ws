@@ -50,7 +50,8 @@ actuator:
   calibrated: true                     # Bench-calibrated angle-current curve
   allow_uncalibrated_dry_run: false
   dry_run_sim: false
-  auto_zero_on_first_feedback: false   # Call `rosservice call /grab_sim2real/zero_actuator` with jaws fully open before arming!
+  auto_zero_on_first_feedback: false   # Use /grab_sim2real/home_actuator before arming.
+  home_open_gap_m: 0.212702          # 0 deg VRPN marker-center distance from hover_calib_20261209_190020.bag
   spool_radius_m: 0.012773             # 0.1768 m / (793.0 deg * pi / 180); scale proportionally if physical rope travel != 17.68 cm
   delta_max_m: 0.1768                  # Full calibrated travel [m]
   empty_close_delta_m: 0.1768          # Empty end-stop at +793.0 deg [m]

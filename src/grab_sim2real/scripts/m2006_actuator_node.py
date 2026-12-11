@@ -13,12 +13,15 @@ Features:
 from __future__ import annotations
 
 import math
+from pathlib import Path
 import socket
 import struct
+import tempfile
 import threading
 import time
 
 import rospy
+from geometry_msgs.msg import PoseStamped
 from mavros_msgs.msg import State
 from std_msgs.msg import Bool, Float64MultiArray, String
 from std_srvs.srv import Trigger, TriggerResponse
@@ -92,10 +95,19 @@ class M2006ActuatorNode:
         self.dry_run_sim = bool(_p('dry_run_sim', False))
         self.auto_zero_on_first_feedback = bool(_p('auto_zero_on_first_feedback', False))
         self.active_zero_hold = bool(_p('active_zero_hold', True))
-        self.home_close_rpm = float(_p('home_close_rpm', 90.0))
-        self.home_endstop_current_amp = float(_p('home_endstop_current_amp', 1.82))
         self.home_max_current_raw = int(_p('home_max_current_raw', 2400))
-        self.home_timeout_s = float(_p('home_timeout_s', 4.5))
+        self.home_timeout_s = float(_p('home_timeout_s', 12.0))
+        self.home_gap_tolerance_m = float(_p('home_gap_tolerance_m', 0.002))
+        self.home_reference = Path(str(_p(
+            'home_gap_reference_path', '~/.ros/m2006_open_gap_m'))).expanduser()
+        configured_gap = _p('home_open_gap_m', None)
+        self.configured_home_gap_m = None if configured_gap is None else float(configured_gap)
+        if self.configured_home_gap_m is not None and not 0 < self.configured_home_gap_m < math.inf:
+            raise ValueError('home_open_gap_m must be finite and positive')
+        self.home_gap_m = self._read_home_gap()
+        if not (0 < self.home_max_current_raw <= 2400 and 0 < self.home_timeout_s < math.inf
+                and 0 < self.home_gap_tolerance_m < math.inf):
+            raise ValueError('Invalid mocap homing limits')
         self.control_hz = float(_p('control_hz', 100.0))
         self.can_timeout_s = float(_p('can_timeout_s', 0.20))
         self.cmd_timeout_s = float(_p('cmd_timeout_s', 0.25))
@@ -164,6 +176,8 @@ class M2006ActuatorNode:
         self._lock = threading.Lock()
         self._can_tx_lock = threading.Lock()
         self.armed = False
+        self.last_px4_state_mono = -math.inf
+        self.tip_poses = {}
         self.encoder_raw = 0
         self.net_counts = 0
         self.motor_speed_rpm = 0
@@ -175,9 +189,9 @@ class M2006ActuatorNode:
         self.cmd_phase = 'STOP'
         self.last_control_phase = 'STOP'
         self.last_cmd_mono = 0.0
-        self.homing_stage = 'NONE'  # 'NONE', 'SEEK_ENDSTOP', 'RETURN_ZERO'
+        self.homing_stage = 'NONE'
         self.homing_start_mono = 0.0
-        self.homing_stall_since: float | None = None
+        self.homing_stable_since = None
 
         self.sock: socket.socket | None = None
         self._running = True
@@ -197,6 +211,13 @@ class M2006ActuatorNode:
         rospy.Subscriber('/mavros/state', State, self._mavros_state_cb, queue_size=5)
         self.zero_srv = rospy.Service('/grab_sim2real/zero_actuator', Trigger, self._handle_zero)
         self.home_srv = rospy.Service('/grab_sim2real/home_actuator', Trigger, self._handle_home)
+        self.teach_srv = rospy.Service('/grab_sim2real/teach_open_gap', Trigger, self._handle_teach_gap)
+        self.tip_subs = [
+            rospy.Subscriber(str(_p(f'home_{side}_tip_topic', f'/vrpn_client_node/tip{side}/pose')),
+                             PoseStamped, self._tip_pose_cb, callback_args=side, queue_size=1,
+                             tcp_nodelay=True)
+            for side in ('left', 'right')
+        ]
 
         self._control_timer = rospy.Timer(rospy.Duration(1.0 / self.control_hz), self._control_tick)
         rospy.on_shutdown(self._shutdown)
@@ -253,7 +274,12 @@ class M2006ActuatorNode:
                 continue
             enc, speed_rpm, cur_raw = struct.unpack('>Hhh', data[0:6])
             with self._lock:
+                now = time.monotonic()
                 first = not self.mapper.unwrapper.initialized
+                if not first and now - self.last_feedback_mono > self.can_timeout_s:
+                    self.mapper.unwrapper.homed = False
+                    self.homing_stage = 'NONE'
+                    self.last_cmd_mono = -math.inf
                 self.encoder_raw = enc
                 self.net_counts = self.mapper.unwrapper.update(enc)
                 if first and self.auto_zero_on_first_feedback and not self.armed:
@@ -261,11 +287,12 @@ class M2006ActuatorNode:
                     self.net_counts = 0
                 self.motor_speed_rpm = speed_rpm
                 self.current_raw = cur_raw
-                self.last_feedback_mono = time.monotonic()
+                self.last_feedback_mono = now
 
     def _mavros_state_cb(self, msg: State):
         with self._lock:
             self.armed = bool(msg.armed)
+            self.last_px4_state_mono = time.monotonic() if msg.connected else -math.inf
 
     def _handle_zero(self, _req) -> TriggerResponse:
         with self._lock:
@@ -274,6 +301,8 @@ class M2006ActuatorNode:
             alive = (time.monotonic() - self.last_feedback_mono) <= self.can_timeout_s
             if not alive and not self.dry_run_sim:
                 return TriggerResponse(success=False, message='No active CAN feedback from M2006/C610')
+            if self.homing_stage != 'NONE':
+                return TriggerResponse(success=False, message='Homing already active')
             self.mapper.unwrapper.set_zero_here(self.encoder_raw)
             self.net_counts = 0
             self.homing_stage = 'NONE'
@@ -282,26 +311,136 @@ class M2006ActuatorNode:
             self.detector.reset(preserve_thermal=True)
         return TriggerResponse(success=True, message='M2006 current open position set as delta=0.0 m')
 
-    def _handle_home(self, _req) -> TriggerResponse:
-        """Eliminate tensegrity 0-point drift by closing empty to 1.82A end-stop (+670.7 deg) and backing off to 0.0 deg."""
+    def _read_home_gap(self):
+        try:
+            gap = float(self.home_reference.read_text(encoding='utf-8'))
+            if not math.isfinite(gap) or gap <= 0:
+                raise ValueError('expected a positive finite gap')
+            return gap
+        except FileNotFoundError:
+            return self.configured_home_gap_m
+        except (OSError, ValueError) as exc:
+            rospy.logwarn('Cannot read open-gap reference %s: %s', self.home_reference, exc)
+            return None
+
+    def _tip_pose_cb(self, msg, side):
+        pos = msg.pose.position
         with self._lock:
-            if self.armed:
-                return TriggerResponse(success=False, message='Refusing to home M2006 while UAV is ARMED!')
-            if not self.mapper.cfg.is_valid():
-                return TriggerResponse(success=False, message='Actuator parameters not calibrated')
-            alive = (time.monotonic() - self.last_feedback_mono) <= self.can_timeout_s
-            if not alive and not self.dry_run_sim:
-                return TriggerResponse(success=False, message='No active CAN feedback from M2006/C610')
-            self.homing_stage = 'SEEK_ENDSTOP'
-            self.homing_start_mono = time.monotonic()
-            self.homing_stall_since = None
+            self.tip_poses[side] = (
+                (pos.x, pos.y, pos.z), msg.header.frame_id, msg.header.stamp.to_sec(), time.monotonic())
+
+    def _mocap_gap(self, now):
+        # Marker-center separation is invariant to the shared world frame.
+        if len(self.tip_poses) != 2:
+            return None
+        left, right = self.tip_poses['left'], self.tip_poses['right']
+        ros_now = rospy.Time.now().to_sec()
+        if (not left[1] or left[1] != right[1] or abs(left[2] - right[2]) > 0.04
+                or any(tip[2] <= 0 or not -0.05 <= ros_now - tip[2] <= 0.2
+                       or now - tip[3] > 0.2 for tip in (left, right))):
+            return None
+        gap = math.dist(left[0], right[0])
+        return gap if math.isfinite(gap) and gap > 0 else None
+
+    def _home_feedback_error(self, now):
+        if self.armed or now - self.last_px4_state_mono > 2.0:
+            return 'Requires a connected, disarmed PX4'
+        if self.dry_run_sim or now - self.last_feedback_mono > self.can_timeout_s:
+            return 'No live CAN feedback from M2006/C610'
+        if not self.mapper.cfg.is_valid():
+            return 'Actuator parameters not calibrated'
+        return None
+
+    def _handle_teach_gap(self, _req):
+        with self._lock:
+            now = time.monotonic()
+            error = self._home_feedback_error(now)
+            if error or self.homing_stage != 'NONE':
+                return TriggerResponse(success=False, message=error or 'Homing already active')
+            gap = self._mocap_gap(now)
+            if gap is None or abs(self.motor_speed_rpm / self.mapper.cfg.gear_ratio) > 3.0:
+                return TriggerResponse(success=False, message='Need synchronized tip poses with jaws still at known zero')
+            temporary = None
+            try:
+                self.home_reference.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8',
+                                                 dir=self.home_reference.parent, delete=False) as output:
+                    temporary = Path(output.name)
+                    output.write(f'{gap:.9f}\n')
+                temporary.replace(self.home_reference)
+            except OSError as exc:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                return TriggerResponse(success=False, message=f'Cannot save open-gap reference: {exc}')
+            self.home_gap_m = gap
+        return TriggerResponse(success=True, message=f'Saved nominal mocap marker separation {gap:.4f} m')
+
+    def _handle_home(self, _req):
+        with self._lock:
+            now = time.monotonic()
+            error = self._home_feedback_error(now)
+            if error or self.homing_stage != 'NONE':
+                return TriggerResponse(success=False, message=error or 'Homing already active')
+            if self.home_gap_m is None:
+                return TriggerResponse(success=False, message='Set known open zero and call /grab_sim2real/teach_open_gap first')
+            if self._mocap_gap(now) is None:
+                return TriggerResponse(success=False, message='Need fresh synchronized left/right tip poses')
+            # Track relative travel during homing without declaring a physical zero.
+            self.mapper.unwrapper.set_zero_here(self.encoder_raw)
+            self.mapper.unwrapper.homed = False
+            self.net_counts = 0
+            self.homing_stage = 'MOCAP_GAP'
+            self.homing_start_mono = now
+            self.homing_stable_since = None
+            self.last_cmd_mono = -math.inf
             self.pos_pid.reset()
             self.speed_pid.reset()
             self.detector.reset(preserve_thermal=True)
-        return TriggerResponse(
-            success=True,
-            message='Started empty-close homing: closing to 1.82A end-stop (+670.7 deg) then driving back to true 0.0 deg (ensure jaws are EMPTY!)',
-        )
+        return TriggerResponse(success=True, message='Started mocap open-gap homing (ensure jaws are EMPTY)')
+
+    def _step_mocap_home(self, dt):
+        with self._lock:
+            if self.homing_stage != 'MOCAP_GAP':
+                return
+            now = time.monotonic()
+            gap = self._mocap_gap(now)
+            output_rpm = self.motor_speed_rpm / self.mapper.cfg.gear_ratio
+            snap = self.detector.update(stamp_s=now, current_raw=self.current_raw, delta_m=0.0,
+                                        delta_dot_m_s=0.0, phase_cmd='STOP')
+            failure = self._home_feedback_error(now)
+            if failure or (gap is None or self.mapper.unwrapper.jump_fault or snap.thermal_fault
+                           or now - self.homing_start_mono > self.home_timeout_s
+                           or abs(self.mapper.counts_to_delta_m(self.net_counts)) > self.mapper.cfg.delta_max_m):
+                self.homing_stage = 'NONE'
+                self.speed_pid.reset()
+                self._send_current_raw(0)
+                rospy.logerr('M2006 mocap homing aborted: %s', failure or 'mocap, timeout, travel or actuator fault')
+                self.status_pub.publish(String(data='HOMING_MOCAP_ABORTED'))
+                return
+
+            error = gap - self.home_gap_m
+            if abs(error) <= self.home_gap_tolerance_m and abs(output_rpm) <= 3.0:
+                if self.homing_stable_since is None:
+                    self.homing_stable_since = now
+                elif now - self.homing_stable_since >= 0.25:
+                    self.mapper.unwrapper.set_zero_here(self.encoder_raw)
+                    self.net_counts = 0
+                    self.homing_stage = 'NONE'
+                    self.pos_pid.reset()
+                    self.speed_pid.reset()
+                    self.detector.reset(preserve_thermal=True)
+                    self._send_current_raw(0)
+                    rospy.loginfo('M2006 mocap homing complete: marker separation %.4f m', gap)
+                    return
+            else:
+                self.homing_stable_since = None
+            # A wider gap calls for closing. Use the normal output-shaft sign.
+            target_rpm = 0.0
+            if abs(error) > self.home_gap_tolerance_m:
+                target_rpm = self.mapper.cfg.direction * max(-30.0, min(30.0, 1200.0 * error))
+            current = self.speed_pid.update(target_rpm - output_rpm, dt, output_limit=self.home_max_current_raw)
+            self._send_current_raw(int(round(current)))
+            self.status_pub.publish(String(data=f'HOMING_MOCAP(gap={gap:.4f}m,error={error:+.4f}m)'))
 
     def _cmd_cb(self, msg: Float64MultiArray):
         if len(msg.data) < 5:
@@ -314,6 +453,8 @@ class M2006ActuatorNode:
         else:
             phase_str = 'HOLD' if loaded > 0.5 else ('CLOSE' if clamping > 0.5 else 'OPEN')
         with self._lock:
+            if self.homing_stage != 'NONE':
+                return
             self.cmd_delta_m = float(d_target)
             self.cmd_delta_dot_m_s = float(d_dot)
             self.cmd_phase = phase_str
@@ -335,13 +476,11 @@ class M2006ActuatorNode:
             target_delta = self.cmd_delta_m
             target_rate = self.cmd_delta_dot_m_s
             phase_cmd = self.cmd_phase
-            homing_stage = self.homing_stage
-            armed = self.armed
+            homing = self.homing_stage == 'MOCAP_GAP'
 
-        if armed and homing_stage != 'NONE':
-            with self._lock:
-                self.homing_stage = 'NONE'
-            homing_stage = 'NONE'
+        if homing:
+            self._step_mocap_home(dt)
+            return
 
         output_deg = math.degrees(self.mapper.counts_to_output_rad(net_counts))
         output_rpm = float(motor_rpm) / float(self.mapper.cfg.gear_ratio)
@@ -351,65 +490,6 @@ class M2006ActuatorNode:
         else:
             delta_m = 0.0
             delta_dot = 0.0
-
-        # Handle non-blocking empty-endstop auto-homing state machine
-        if homing_stage != 'NONE' and can_alive and calibrated:
-            snap = self.detector.update(
-                stamp_s=now_mono, current_raw=cur_raw, delta_m=delta_m,
-                delta_dot_m_s=delta_dot, phase_cmd='STOP', output_deg=output_deg,
-            )
-            if (now_mono - self.homing_start_mono) > self.home_timeout_s:
-                with self._lock:
-                    self.homing_stage = 'NONE'
-                self.pos_pid.reset()
-                self.speed_pid.reset()
-                self._send_current_raw(0)
-                rospy.logerr('M2006 auto-homing timed out (> %.1f s)', self.home_timeout_s)
-                return
-
-            if homing_stage == 'SEEK_ENDSTOP':
-                close_rpm = float(self.mapper.cfg.direction) * abs(self.home_close_rpm)
-                current_out = int(round(self.speed_pid.update(
-                    close_rpm - output_rpm, dt, output_limit=self.home_max_current_raw,
-                )))
-                self._send_current_raw(current_out)
-                if (now_mono - self.homing_start_mono) > 0.20 and (
-                    snap.filtered_current_amp >= self.home_endstop_current_amp
-                    and abs(output_rpm) <= 4.0
-                ):
-                    if self.homing_stall_since is None:
-                        self.homing_stall_since = now_mono
-                    elif (now_mono - self.homing_stall_since) >= 0.15:
-                        end_counts = self.mapper.delta_to_net_counts(float(self.mapper.cfg.empty_close_delta_m))
-                        with self._lock:
-                            self.mapper.unwrapper.anchor_at_net_counts(end_counts)
-                            self.net_counts = end_counts
-                            self.homing_stage = 'RETURN_ZERO'
-                            self.homing_start_mono = now_mono
-                        self.pos_pid.reset()
-                        self.speed_pid.reset()
-                        rospy.loginfo('M2006 homing anchored at empty end-stop (I=%.2f A); returning to true 0.0 deg',
-                                      snap.filtered_current_amp)
-                else:
-                    self.homing_stall_since = None
-                self.status_pub.publish(String(data=f'HOMING_CLOSE(I={snap.filtered_current_amp:.2f}A)'))
-                return
-
-            if homing_stage == 'RETURN_ZERO':
-                pos_rad = self.mapper.counts_to_output_rad(net_counts)
-                rpm_cmd = max(-140.0, min(140.0, self.pos_pid.update(0.0 - pos_rad, dt)))
-                current_out = int(round(self.speed_pid.update(
-                    rpm_cmd - output_rpm, dt, output_limit=2200,
-                )))
-                self._send_current_raw(current_out)
-                if abs(math.degrees(pos_rad)) <= 3.0 and abs(output_rpm) <= 3.0:
-                    with self._lock:
-                        self.homing_stage = 'NONE'
-                    self.pos_pid.reset()
-                    self.speed_pid.reset()
-                    rospy.loginfo('M2006 auto-homing complete: locked at true 0.0 deg!')
-                self.status_pub.publish(String(data=f'HOMING_OPEN(deg={output_deg:.1f})'))
-                return
 
         # If planner command timed out: hold grip if already confirmed, otherwise stop safely
         effective_phase = phase_cmd if cmd_fresh else ('HOLD' if self.detector.state == M2006GraspDetector.STATE_CONFIRMED else 'STOP')
@@ -470,7 +550,10 @@ class M2006ActuatorNode:
             self.pos_pid.reset()
             self.speed_pid.reset()
 
-        self._send_current_raw(current_out)
+        with self._lock:
+            if self.homing_stage != 'NONE':
+                return
+            self._send_current_raw(current_out if self.mapper.unwrapper.homed else 0)
 
         state_msg = Float64MultiArray()
         state_msg.data = [
@@ -492,7 +575,7 @@ class M2006ActuatorNode:
         elif not can_alive:
             status_text = 'CAN_OFFLINE'
         elif not homed:
-            status_text = 'UNHOMED(call /grab_sim2real/zero_actuator)'
+            status_text = 'UNHOMED(call /grab_sim2real/home_actuator)'
         elif hardware_fault:
             status_text = f'FAULT({snap.state})'
         else:
