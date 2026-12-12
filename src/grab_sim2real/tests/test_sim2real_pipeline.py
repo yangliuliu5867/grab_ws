@@ -353,7 +353,8 @@ def mocap_homing_actuator():
         armed=True, in_air=False, last_px4_state_mono=clock.now, last_extended_state_mono=-math.inf,
         last_feedback_mono=-math.inf, auto_home_in_air=True, auto_home_attempts=0,
         auto_home_retry_at=-math.inf, tip_poses={},
-        homing_stage='NONE', home_gap_m=0.2127, home_timeout_s=12.0, home_gap_tolerance_m=0.002,
+        homing_stage='NONE', home_gap_m=0.2127, home_timeout_s=12.0,
+        home_gap_tolerance_m=node_type.DEFAULT_HOME_GAP_TOLERANCE_M,
         encoder_raw=123, net_counts=0, motor_speed_rpm=0, current_raw=0,
         cmd_delta_m=0.0, cmd_delta_dot_m_s=0.0, cmd_phase='STOP', cmd_timeout_s=0.25,
         last_cmd_mono=-math.inf, last_control_phase='STOP', active_zero_hold=False,
@@ -361,7 +362,7 @@ def mocap_homing_actuator():
             calibrated=True, spool_radius_m=0.012, delta_max_m=0.18,
             empty_close_delta_m=0.17, v_max_m_s=0.18,
         )), detector=M2006GraspDetector(),
-        pos_pid=pid(1.0), speed_pid=pid(1.0), _mocap_gap=lambda now: 0.215,
+        pos_pid=pid(1.0), speed_pid=pid(1.0), _mocap_gap=lambda now: 0.225,
         home_max_current_raw=2400, _send_current_raw=currents.append,
         state_pub=SimpleNamespace(publish=lambda msg: states.append(msg.data)),
         grasp_pub=SimpleNamespace(publish=lambda _: None), status_pub=SimpleNamespace(publish=lambda _: None),
@@ -445,25 +446,25 @@ def tick_in_air_mocap_homing(mocap_homing_actuator):
 def test_mocap_home_resumes_after_short_left_tip_dropout(mocap_homing_actuator, tick_in_air_mocap_homing):
     node, clock, currents, states = mocap_homing_actuator
     tick = tick_in_air_mocap_homing
-    tick(gap_error=0.0039)
+    tick(gap_error=0.0139)
     assert currents[-1] != 0
-    tick(dt=0.18)
+    tick(dt=0.18, gap_error=0.0039)
     assert node.homing_stable_since == clock.now
 
     for _ in range(10):
-        tick(left_visible=False)
+        tick(left_visible=False, gap_error=0.0039)
 
     assert node._mocap_gap(clock.now) is None
     assert node.homing_stage == 'MOCAP_GAP'
     assert currents[-1] == 0 and node.speed_pid.first_run
     assert node.homing_stable_since is None and not node.mapper.unwrapper.homed
 
-    tick()
+    tick(gap_error=0.0039)
     assert node.homing_stable_since == clock.now
     assert node.homing_mocap_lost_since is None
-    tick(dt=0.24)
+    tick(dt=0.24, gap_error=0.0039)
     assert not node.mapper.unwrapper.homed
-    tick(dt=0.02)
+    tick(dt=0.02, gap_error=0.0039)
     tick()
     assert node.mapper.unwrapper.homed and states[-1][8] == 1.0
     assert node.auto_home_attempts == 1
@@ -476,7 +477,7 @@ def test_mocap_home_aborts_only_after_continuous_dropout_grace(
     tick = tick_in_air_mocap_homing
     statuses = []
     node.status_pub.publish = lambda msg: statuses.append(msg.data)
-    tick(gap_error=0.0039)
+    tick(gap_error=0.0139)
     tick(dt=0.05, left_visible=False)
     assert node.homing_mocap_lost_since == clock.now
     assert currents[-1] == 0 and statuses[-1] == 'HOMING_MOCAP_WAITING_FOR_POSES'
@@ -494,7 +495,7 @@ def test_mocap_auto_home_retries_only_after_cooldown_and_stops_at_limit(
     node, _, _, _ = mocap_homing_actuator
     tick = tick_in_air_mocap_homing
     for attempt in range(1, node.AUTO_HOME_MAX_ATTEMPTS + 1):
-        tick(gap_error=0.0039)
+        tick(gap_error=0.0139)
         assert node.homing_stage == 'MOCAP_GAP' and node.auto_home_attempts == attempt
         tick(dt=0.05, left_visible=False)
         tick(dt=node.HOME_MOCAP_LOSS_GRACE_S + 0.01, left_visible=False)
@@ -520,7 +521,7 @@ def test_mocap_home_stops_on_fault_or_timeout_during_dropout_grace(
     rospy = node._abort_mocap_home_locked.__func__.__globals__['rospy']
     monkeypatch.setattr(rospy, 'logerr', lambda message, *args: errors.append(message % args))
     node.home_timeout_s = 0.2
-    tick(gap_error=0.0039)
+    tick(gap_error=0.0139)
     tick(dt=0.05, left_visible=False)
     assert node.homing_stage == 'MOCAP_GAP'
 
@@ -538,7 +539,7 @@ def test_mocap_home_stops_on_fault_or_timeout_during_dropout_grace(
     assert node.homing_stage == 'NONE' and node.auto_home_attempts == 1
 
 
-@pytest.mark.parametrize('gap_error', [0.007, -0.007])
+@pytest.mark.parametrize('gap_error', [0.017, -0.017])
 def test_mocap_home_overcomes_static_friction_and_settles(mocap_homing_actuator, gap_error):
     node, clock, currents, states = mocap_homing_actuator
     node.armed = False

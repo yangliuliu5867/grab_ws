@@ -79,6 +79,7 @@ class SimplePID:
 
 
 class M2006ActuatorNode:
+    DEFAULT_HOME_GAP_TOLERANCE_M = 0.01
     HOME_MOCAP_LOSS_GRACE_S = 0.5
     AUTO_HOME_RETRY_DELAY_S = 1.5
     AUTO_HOME_MAX_ATTEMPTS = 3
@@ -102,7 +103,7 @@ class M2006ActuatorNode:
         self.active_zero_hold = bool(_p('active_zero_hold', True))
         self.home_max_current_raw = int(_p('home_max_current_raw', 2400))
         self.home_timeout_s = float(_p('home_timeout_s', 12.0))
-        self.home_gap_tolerance_m = float(_p('home_gap_tolerance_m', 0.002))
+        self.home_gap_tolerance_m = float(_p('home_gap_tolerance_m', self.DEFAULT_HOME_GAP_TOLERANCE_M))
         self.home_reference = Path(str(_p(
             'home_gap_reference_path', '~/.ros/m2006_open_gap_m'))).expanduser()
         configured_gap = _p('home_open_gap_m', None)
