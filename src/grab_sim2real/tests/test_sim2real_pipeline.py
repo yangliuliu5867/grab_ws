@@ -1180,6 +1180,7 @@ def test_roslaunch_pose_source_routing(monkeypatch):
     nokov_grasp_profile = PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml'
     nodes, params = load(SIM2REAL_LAUNCH, f'config_file:={nokov_grasp_profile}')
     assert params['/grasp_planner_node/symmetric_target_yaw'] is True
+    assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 0.0
     assert '/mocap_target_bridge/mocap_target_topic' not in params
     assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/box/pose'
     nodes, params = load(

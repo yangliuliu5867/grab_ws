@@ -113,9 +113,9 @@ mocap:
 
 # Start with NMPC alone (pure NMPC without CTBR PPO residual).
 enable_residual: false
-# PX4 read approximately 2 degrees less roll than converted Nokov poses
-# both on the ground and in flight. Apply this trim only in the NMPC model.
-nmpc_model_roll_trim_deg: 2.0
+# Replay of nokov_real_grasp_20261212_231237.bag linked the +2 degree trim
+# to insufficient lateral correction for the +8–10 cm Y tracking error.
+nmpc_model_roll_trim_deg: 0.0
 nmpc_Qposy: 100.0
 nmpc_Qquatz: 12.0
 control_dt_s: 0.02
