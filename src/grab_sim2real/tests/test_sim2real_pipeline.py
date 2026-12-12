@@ -287,7 +287,8 @@ def _queue_planner_target(**overrides):
         _planning=False, mission_start_time=None, _readiness_error=lambda now: None,
         _start_state=lambda: (), target_center=np.array([1.5, 0., .895]),
         target_yaw=.7, symmetric_target_yaw=False, delivery_goal=np.array([2., 0., .45]),
-        delivery_goal_relative_to_target=True, static_target_xy_from_takeoff=False,
+        delivery_goal_relative_to_target=True, delivery_goal_use_world_z=False,
+        static_target_xy_from_takeoff=False,
         takeoff_xy=None, _prepared_plan=object(), _planning_generation=0,
         _solve_plan=None, _hover_seed=None,
     )
@@ -652,7 +653,8 @@ def live_hover_planner():
         use_static_target_without_mocap=False, static_target_xy_from_takeoff=False,
         target_center=seed.grasp_center.copy(), target_yaw=seed.yaw, target_vel=np.zeros(3),
         symmetric_target_yaw=False, delivery_goal=np.array([2., 0., .45]),
-        delivery_goal_relative_to_target=True, pos=np.array([0., 0., 1.2]), hover_altitude=1.2,
+        delivery_goal_relative_to_target=True, delivery_goal_use_world_z=False,
+        pos=np.array([0., 0., 1.2]), hover_altitude=1.2,
         vel=np.zeros(3), yaw=0., measured_delta=0., measured_delta_dot=0.,
         pose_rx_time=now, vel_rx_time=now, target_rx_time=now, state_timeout_s=.25, target_timeout_s=.35,
         runtime=SimpleNamespace(
@@ -769,28 +771,43 @@ def test_live_hover_waits_out_vehicle_velocity_jitter(live_hover_planner):
     assert len(hover.queued) == 1
 
 
-def test_nokov_real_box_profile_plans_above_loaded_envelope():
+def test_nokov_real_box_profile_plans_at_loaded_envelope_floor():
     profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
     planner = PlannerConfig(**{field.name: profile[field.name] for field in fields(PlannerConfig)
                                if field.name in profile})
     actuator = ActuatorConfig(**{field.name: profile['actuator'][field.name] for field in fields(ActuatorConfig)
                                  if field.name in profile['actuator']})
     runtime = PlannerRuntime(planner, actuator)
-    center = np.asarray(profile['target_center_m'])
+    center = np.array([.82, -.07, 1.005])
+    start = np.array([-.35, 0., 1.4])
+    velocity = np.zeros(3)
     assert planner.table_height_m == .96
     assert planner.grasp_speed_m_s == .60
     assert planner.approach_speed_limit_m_s >= planner.grasp_speed_m_s
     assert center[2] == pytest.approx(planner.table_height_m + planner.box_half_size_m[2])
     assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True
-    np.testing.assert_allclose(profile['delivery_goal_m'], [2., 0., .45])
+    assert profile['delivery_goal_use_world_z'] is True
+    np.testing.assert_allclose(profile['delivery_goal_m'], [-1., 0., 1.425])
+    (target, yaw, goal), _ = _queue_planner_target(
+        _start_state=lambda: (start, velocity, 0., 0., 0.),
+        target_center=center, target_yaw=profile['target_yaw_rad'],
+        symmetric_target_yaw=profile['symmetric_target_yaw'],
+        delivery_goal=np.asarray(profile['delivery_goal_m']),
+        delivery_goal_relative_to_target=profile['delivery_goal_relative_to_target'],
+        delivery_goal_use_world_z=profile['delivery_goal_use_world_z'],
+    )
+    np.testing.assert_allclose(goal, [-.18, -.07, 1.425])
+    hover_goal = goal.copy()
+    hover_goal[2] = start[2]
     with pytest.raises(ValueError, match='Delivery goal lies outside the loaded flight envelope'):
-        runtime.plan([0., 0., 1.4], [0., 0., 0.], center, 0., center + [2., 0., .40],
-                     enforce_calibration=True)
-    goal = center + profile['delivery_goal_m']
-    mission = runtime.plan([0., 0., 1.4], [0., 0., 0.], center, 0., goal,
-                           initial_yaw=0., enforce_calibration=True)
-    assert mission.end_time > mission.grasp_time > 0.
+        runtime.plan(start, velocity, target, yaw, hover_goal, initial_yaw=0., enforce_calibration=True)
+    mission = runtime.plan(start, velocity, target, yaw, goal, initial_yaw=0., enforce_calibration=True)
+    assert mission.loaded_mode == 'joint'
+    assert mission.end_time > mission.transfer_time > mission.grasp_time > 0.
+    firm = mission.transfer(0.)[0]
+    departure = mission.transfer(mission.transfer.knots[1])[0]
+    assert departure[0] - firm[0] == pytest.approx(planner.loaded_departure_forward_m)
     np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1.e-8)
 
 

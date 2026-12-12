@@ -32,8 +32,9 @@ target_center_m: [1.5, 0.0, 1.005]
 target_yaw_rad: 0.0
 symmetric_target_yaw: true
 delivery_goal_relative_to_target: true
-# +0.40 m falls 0.02 m below the loaded envelope minimum of 1.425 m.
-delivery_goal_m: [2.0, 0.0, 0.45]
+delivery_goal_use_world_z: true
+# Offset along world -X from the target. The loaded floor is 25 mm above hover.
+delivery_goal_m: [-1.0, 0.0, 1.425]
 grip_friction: 1.1
 grip_stiffness: 300.0
 preload_force_n: 12.0
