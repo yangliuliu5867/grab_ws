@@ -337,7 +337,8 @@ def mocap_homing_actuator():
     clock = SimpleNamespace(now=10.0)
     extended_state = SimpleNamespace(LANDED_STATE_IN_AIR=2, LANDED_STATE_ON_GROUND=1)
     rospy = SimpleNamespace(loginfo=lambda *args: None, logerr=lambda *args: None,
-                            logwarn_throttle=lambda *args: None)
+                            logwarn_throttle=lambda *args: None,
+                            Time=SimpleNamespace(now=lambda: SimpleNamespace(to_sec=lambda: clock.now)))
     namespace = dict(math=math, time=SimpleNamespace(monotonic=lambda: clock.now), rospy=rospy,
                      ExtendedState=extended_state, M2006GraspDetector=M2006GraspDetector,
                      Float64MultiArray=SimpleNamespace, Bool=SimpleNamespace, String=SimpleNamespace,
@@ -350,7 +351,8 @@ def mocap_homing_actuator():
     vars(node).update(
         _lock=threading.Lock(), control_hz=100.0, dry_run_sim=False, can_timeout_s=0.2,
         armed=True, in_air=False, last_px4_state_mono=clock.now, last_extended_state_mono=-math.inf,
-        last_feedback_mono=-math.inf, auto_home_in_air=True, auto_home_attempted=False,
+        last_feedback_mono=-math.inf, auto_home_in_air=True, auto_home_attempts=0,
+        auto_home_retry_at=-math.inf, tip_poses={},
         homing_stage='NONE', home_gap_m=0.2127, home_timeout_s=12.0, home_gap_tolerance_m=0.002,
         encoder_raw=123, net_counts=0, motor_speed_rpm=0, current_raw=0,
         cmd_delta_m=0.0, cmd_delta_dot_m_s=0.0, cmd_phase='STOP', cmd_timeout_s=0.25,
@@ -372,12 +374,12 @@ def test_in_air_auto_home_waits_for_feedback_and_allows_manual_retry(mocap_homin
     node._extended_state_cb(SimpleNamespace(landed_state=2))
     node._control_tick(None)
     assert node.homing_stage == 'NONE'
-    assert not node.auto_home_attempted
+    assert node.auto_home_attempts == 0
 
     node.last_feedback_mono = clock.now
     node._control_tick(None)
     assert node.homing_stage == 'MOCAP_GAP'
-    assert node.auto_home_attempted and currents[-1] != 0 and states[-1][8] == 0.0
+    assert node.auto_home_attempts == 1 and currents[-1] != 0 and states[-1][8] == 0.0
 
     clock.now += node.home_timeout_s + 0.1
     node.last_px4_state_mono = node.last_feedback_mono = clock.now
@@ -411,7 +413,7 @@ def test_manual_home_checks_flight_state_and_grasp_interlocks(mocap_homing_actua
     assert states[-1][8] == 0.0
 
     node._extended_state_cb(SimpleNamespace(landed_state=1))
-    assert not node.auto_home_attempted
+    assert node.auto_home_attempts == 0
     assert node._handle_home(None).success
     node._mocap_gap = lambda now: node.home_gap_m
     node._control_tick(None)
@@ -420,6 +422,120 @@ def test_manual_home_checks_flight_state_and_grasp_interlocks(mocap_homing_actua
     node._control_tick(None)
     node._control_tick(None)
     assert node.mapper.unwrapper.homed and states[-1][8] == 1.0
+
+
+@pytest.fixture
+def tick_in_air_mocap_homing(mocap_homing_actuator):
+    node, clock, _, _ = mocap_homing_actuator
+    del node._mocap_gap
+
+    def tick(dt=0.01, *, left_visible=True, gap_error=0.0):
+        clock.now += dt
+        node.last_px4_state_mono = node.last_feedback_mono = clock.now
+        node._extended_state_cb(SimpleNamespace(landed_state=2))
+        if left_visible:
+            node.tip_poses['left'] = ((0.0, 0.0, 0.0), 'world', clock.now, clock.now)
+        gap = node.home_gap_m + gap_error
+        node.tip_poses['right'] = ((gap, 0.0, 0.0), 'world', clock.now, clock.now)
+        node._control_tick(None)
+
+    return tick
+
+
+def test_mocap_home_resumes_after_short_left_tip_dropout(mocap_homing_actuator, tick_in_air_mocap_homing):
+    node, clock, currents, states = mocap_homing_actuator
+    tick = tick_in_air_mocap_homing
+    tick(gap_error=0.0039)
+    assert currents[-1] != 0
+    tick(dt=0.18)
+    assert node.homing_stable_since == clock.now
+
+    for _ in range(10):
+        tick(left_visible=False)
+
+    assert node._mocap_gap(clock.now) is None
+    assert node.homing_stage == 'MOCAP_GAP'
+    assert currents[-1] == 0 and node.speed_pid.first_run
+    assert node.homing_stable_since is None and not node.mapper.unwrapper.homed
+
+    tick()
+    assert node.homing_stable_since == clock.now
+    assert node.homing_mocap_lost_since is None
+    tick(dt=0.24)
+    assert not node.mapper.unwrapper.homed
+    tick(dt=0.02)
+    tick()
+    assert node.mapper.unwrapper.homed and states[-1][8] == 1.0
+    assert node.auto_home_attempts == 1
+
+
+def test_mocap_home_aborts_only_after_continuous_dropout_grace(
+    mocap_homing_actuator, tick_in_air_mocap_homing,
+):
+    node, clock, currents, _ = mocap_homing_actuator
+    tick = tick_in_air_mocap_homing
+    statuses = []
+    node.status_pub.publish = lambda msg: statuses.append(msg.data)
+    tick(gap_error=0.0039)
+    tick(dt=0.05, left_visible=False)
+    assert node.homing_mocap_lost_since == clock.now
+    assert currents[-1] == 0 and statuses[-1] == 'HOMING_MOCAP_WAITING_FOR_POSES'
+
+    tick(dt=node.HOME_MOCAP_LOSS_GRACE_S, left_visible=False)
+    assert node.homing_stage == 'MOCAP_GAP'
+    tick(left_visible=False)
+    assert node.homing_stage == 'NONE' and not node.mapper.unwrapper.homed
+    assert currents[-1] == 0 and statuses[-1] == 'HOMING_MOCAP_ABORTED'
+
+
+def test_mocap_auto_home_retries_only_after_cooldown_and_stops_at_limit(
+    mocap_homing_actuator, tick_in_air_mocap_homing,
+):
+    node, _, _, _ = mocap_homing_actuator
+    tick = tick_in_air_mocap_homing
+    for attempt in range(1, node.AUTO_HOME_MAX_ATTEMPTS + 1):
+        tick(gap_error=0.0039)
+        assert node.homing_stage == 'MOCAP_GAP' and node.auto_home_attempts == attempt
+        tick(dt=0.05, left_visible=False)
+        tick(dt=node.HOME_MOCAP_LOSS_GRACE_S + 0.01, left_visible=False)
+        assert node.homing_stage == 'NONE'
+        tick(dt=node.AUTO_HOME_RETRY_DELAY_S - 0.005)
+        assert node.homing_stage == 'NONE' and node.auto_home_attempts == attempt
+
+    tick(dt=node.AUTO_HOME_RETRY_DELAY_S)
+    assert node.homing_stage == 'NONE'
+    assert node.auto_home_attempts == node.AUTO_HOME_MAX_ATTEMPTS
+    node._extended_state_cb(SimpleNamespace(landed_state=1))
+    tick()
+    assert node.homing_stage == 'MOCAP_GAP' and node.auto_home_attempts == 1
+
+
+@pytest.mark.parametrize('reason', ['jump_fault', 'thermal_fault', 'timeout'])
+def test_mocap_home_stops_on_fault_or_timeout_during_dropout_grace(
+    mocap_homing_actuator, tick_in_air_mocap_homing, monkeypatch, reason,
+):
+    node, _, currents, _ = mocap_homing_actuator
+    tick = tick_in_air_mocap_homing
+    errors = []
+    rospy = node._abort_mocap_home_locked.__func__.__globals__['rospy']
+    monkeypatch.setattr(rospy, 'logerr', lambda message, *args: errors.append(message % args))
+    node.home_timeout_s = 0.2
+    tick(gap_error=0.0039)
+    tick(dt=0.05, left_visible=False)
+    assert node.homing_stage == 'MOCAP_GAP'
+
+    if reason == 'jump_fault':
+        node.mapper.unwrapper.jump_fault = True
+    elif reason == 'thermal_fault':
+        node.detector.thermal_energy_a2s = 2 * node.detector.cfg.thermal_limit_a2s
+    tick(dt=0.01 if reason != 'timeout' else 0.16, left_visible=False)
+    assert node.homing_stage == 'NONE' and currents[-1] == 0
+    assert errors == [f'M2006 mocap homing aborted: {reason}']
+
+    node.mapper.unwrapper.jump_fault = False
+    node.detector.thermal_energy_a2s = 0.0
+    tick(dt=node.AUTO_HOME_RETRY_DELAY_S + 0.01)
+    assert node.homing_stage == 'NONE' and node.auto_home_attempts == 1
 
 
 @pytest.mark.parametrize('gap_error', [0.007, -0.007])

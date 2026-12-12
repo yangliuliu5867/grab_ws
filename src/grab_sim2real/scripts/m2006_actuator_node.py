@@ -79,6 +79,10 @@ class SimplePID:
 
 
 class M2006ActuatorNode:
+    HOME_MOCAP_LOSS_GRACE_S = 0.5
+    AUTO_HOME_RETRY_DELAY_S = 1.5
+    AUTO_HOME_MAX_ATTEMPTS = 3
+
     def __init__(self):
         rospy.init_node('m2006_actuator_node')
         acfg = rospy.get_param('~actuator', {})
@@ -180,7 +184,8 @@ class M2006ActuatorNode:
         self.in_air = False
         self.last_px4_state_mono = -math.inf
         self.last_extended_state_mono = -math.inf
-        self.auto_home_attempted = False
+        self.auto_home_attempts = 0
+        self.auto_home_retry_at = -math.inf
         self.tip_poses = {}
         self.encoder_raw = 0
         self.net_counts = 0
@@ -195,8 +200,10 @@ class M2006ActuatorNode:
         self.last_cmd_mono = 0.0
         self.homing_stage = 'NONE'
         self.homing_in_air = False
+        self.homing_automatic = False
         self.homing_start_mono = 0.0
         self.homing_stable_since = None
+        self.homing_mocap_lost_since = None
 
         self.sock: socket.socket | None = None
         self._running = True
@@ -285,7 +292,7 @@ class M2006ActuatorNode:
                 if not first and now - self.last_feedback_mono > self.can_timeout_s:
                     self.mapper.unwrapper.homed = False
                     if self.homing_stage == 'MOCAP_GAP':
-                        self._abort_mocap_home_locked('CAN feedback interrupted')
+                        self._abort_mocap_home_locked('feedback_error', now, 'CAN feedback interrupted')
                     self.last_cmd_mono = -math.inf
                 self.encoder_raw = enc
                 self.net_counts = self.mapper.unwrapper.update(enc)
@@ -306,7 +313,8 @@ class M2006ActuatorNode:
             self.in_air = (msg.landed_state == ExtendedState.LANDED_STATE_IN_AIR)
             self.last_extended_state_mono = time.monotonic()
             if msg.landed_state == ExtendedState.LANDED_STATE_ON_GROUND:
-                self.auto_home_attempted = False
+                self.auto_home_attempts = 0
+                self.auto_home_retry_at = -math.inf
 
     def _handle_zero(self, _req) -> TriggerResponse:
         with self._lock:
@@ -397,7 +405,7 @@ class M2006ActuatorNode:
             self.home_gap_m = gap
         return TriggerResponse(success=True, message=f'Saved nominal mocap marker separation {gap:.4f} m')
 
-    def _start_mocap_home_locked(self, now, *, in_air):
+    def _start_mocap_home_locked(self, now, *, in_air, automatic=False):
         error = self._home_feedback_error(now, in_air=in_air)
         if error or self.homing_stage != 'NONE':
             return False, error or 'Homing already active'
@@ -416,10 +424,14 @@ class M2006ActuatorNode:
         self.net_counts = 0
         self.homing_stage = 'MOCAP_GAP'
         self.homing_in_air = in_air
+        self.homing_automatic = automatic
+        if automatic:
+            self.auto_home_attempts += 1
         if in_air:
-            self.auto_home_attempted = True
+            self.auto_home_retry_at = math.inf
         self.homing_start_mono = now
         self.homing_stable_since = None
+        self.homing_mocap_lost_since = None
         self.last_cmd_mono = -math.inf
         self.pos_pid.reset()
         self.speed_pid.reset()
@@ -431,31 +443,66 @@ class M2006ActuatorNode:
             ok, msg = self._start_mocap_home_locked(time.monotonic(), in_air=self.armed)
         return TriggerResponse(success=ok, message=msg)
 
-    def _abort_mocap_home_locked(self, reason):
+    def _abort_mocap_home_locked(self, reason, now, detail=None):
         self.homing_stage = 'NONE'
+        self.homing_stable_since = None
+        self.homing_mocap_lost_since = None
         self.speed_pid.reset()
         self._send_current_raw(0)
-        rospy.logerr('M2006 mocap homing aborted: %s', reason)
+        rospy.logerr('M2006 mocap homing aborted: %s%s', reason, f' ({detail})' if detail else '')
         self.status_pub.publish(String(data='HOMING_MOCAP_ABORTED'))
+        if (self.homing_automatic and reason in ('mocap_lost', 'feedback_error')
+                and self.auto_home_attempts < self.AUTO_HOME_MAX_ATTEMPTS
+                and self.armed and self._in_air_fresh(now)
+                and not self.mapper.unwrapper.jump_fault
+                and self.detector.state != M2006GraspDetector.STATE_THERMAL_FAULT):
+            self.auto_home_retry_at = now + self.AUTO_HOME_RETRY_DELAY_S
+            rospy.loginfo('M2006 auto-homing retry %d/%d eligible in %.1f s',
+                          self.auto_home_attempts + 1, self.AUTO_HOME_MAX_ATTEMPTS,
+                          self.AUTO_HOME_RETRY_DELAY_S)
 
     def _step_mocap_home(self, dt):
         with self._lock:
             if self.homing_stage != 'MOCAP_GAP':
                 return
             now = time.monotonic()
-            gap = self._mocap_gap(now)
             output_rpm = self.motor_speed_rpm / self.mapper.cfg.gear_ratio
             snap = self.detector.update(stamp_s=now, current_raw=self.current_raw, delta_m=0.0,
                                         delta_dot_m_s=0.0, phase_cmd='STOP')
             failure = self._home_feedback_error(now, in_air=self.homing_in_air)
-            self._publish_actuator_state(0.0, 0.0, snap, fault=bool(failure) or snap.thermal_fault,
+            jump_fault = self.mapper.unwrapper.jump_fault
+            self._publish_actuator_state(0.0, 0.0, snap, fault=bool(failure) or snap.thermal_fault or jump_fault,
                                          ready=False)
-            if failure or (gap is None or self.mapper.unwrapper.jump_fault or snap.thermal_fault
-                           or now - self.homing_start_mono > self.home_timeout_s
-                           or abs(self.mapper.counts_to_delta_m(self.net_counts)) > self.mapper.cfg.delta_max_m):
-                self._abort_mocap_home_locked(failure or 'mocap, timeout, travel or actuator fault')
+            if snap.thermal_fault:
+                self._abort_mocap_home_locked('thermal_fault', now)
+                return
+            if jump_fault:
+                self._abort_mocap_home_locked('jump_fault', now)
+                return
+            if failure:
+                self._abort_mocap_home_locked('feedback_error', now, failure)
+                return
+            if abs(self.mapper.counts_to_delta_m(self.net_counts)) > self.mapper.cfg.delta_max_m:
+                self._abort_mocap_home_locked('travel_limit', now)
+                return
+            if now - self.homing_start_mono > self.home_timeout_s:
+                self._abort_mocap_home_locked('timeout', now)
                 return
 
+            gap = self._mocap_gap(now)
+            if gap is None:
+                if self.homing_mocap_lost_since is None:
+                    self.homing_mocap_lost_since = now
+                if now - self.homing_mocap_lost_since > self.HOME_MOCAP_LOSS_GRACE_S:
+                    self._abort_mocap_home_locked('mocap_lost', now)
+                    return
+                self.homing_stable_since = None
+                self.speed_pid.reset()
+                self._send_current_raw(0)
+                self.status_pub.publish(String(data='HOMING_MOCAP_WAITING_FOR_POSES'))
+                return
+
+            self.homing_mocap_lost_since = None
             error = gap - self.home_gap_m
             in_tolerance = abs(error) <= self.home_gap_tolerance_m
             if in_tolerance and abs(output_rpm) <= 3.0:
@@ -512,9 +559,9 @@ class M2006ActuatorNode:
 
         with self._lock:
             if (self.auto_home_in_air and self.armed and self._in_air_fresh(now_mono)
-                    and not self.mapper.unwrapper.homed and self.homing_stage == 'NONE'
-                    and not self.auto_home_attempted):
-                ok, msg = self._start_mocap_home_locked(now_mono, in_air=True)
+                    and not self.mapper.unwrapper.homed and not self.mapper.unwrapper.jump_fault
+                    and self.homing_stage == 'NONE' and now_mono >= self.auto_home_retry_at):
+                ok, msg = self._start_mocap_home_locked(now_mono, in_air=True, automatic=True)
                 if ok:
                     rospy.loginfo('Auto-triggered in-air M2006 mocap homing')
                 else:
