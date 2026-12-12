@@ -63,10 +63,10 @@ actuator:
   preclosure_lead_s: 0.08
   entry_gap_margin_m: 0.030
   grip_compression_m: 0.008
-  pos_kp: 140.0
+  pos_kp: 200.0
   pos_kd: 1.0
-  speed_kp: 35.0
-  speed_ki: 0.5
+  speed_kp: 55.0
+  speed_ki: 2.0
   # Position-dependent elastic-baseline M2006 current grasp detector (calibrated from 2026-12-09 bench log)
   current_grasp:
     lpf_cutoff_hz: 15.0

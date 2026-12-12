@@ -175,7 +175,7 @@ class M2006ActuatorNode:
             ki=float(_p('speed_ki', 0.2)),
             kd=0.0,
             output_limit=float(det_cfg.max_close_current_raw),
-            integral_limit=8000.0,  # Allows up to 1.6 A steady elastic compensation without huge position droop
+            integral_limit=8000.0,  # Bounds accumulated RPM error, in RPM-seconds.
         )
         self.command_mode = str(_p('command_mode', 'velocity'))
 
@@ -624,6 +624,8 @@ class M2006ActuatorNode:
                 rpm_cmd = 12.0 * self.mapper.cfg.direction
                 current_limit = min(current_limit, self.detector.cfg.hold_current_raw)
             else:
+                # In velocity-mode OPEN, the planner rate already includes
+                # position feedback and braking at the entry opening limit.
                 rpm_cmd = self.mapper.delta_dot_to_output_rpm(target_rate)
                 if effective_phase == 'CLOSE' or self.command_mode == 'position':
                     pos_rad = self.mapper.counts_to_output_rad(net_counts)

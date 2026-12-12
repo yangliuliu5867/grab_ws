@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from grab_sim2real import _minco_cpp, joint_optimizer
-from grab_sim2real.actuator_interface import ActuatorConfig
+from grab_sim2real.actuator_interface import ActuatorConfig, ActuatorInterface
 from grab_sim2real.ctbr_residual import RATE_LIMIT
 from grab_sim2real.m2006_grasp_detector import (
     CurrentGraspConfig,
@@ -368,6 +368,33 @@ def mocap_homing_actuator():
         grasp_pub=SimpleNamespace(publish=lambda _: None), status_pub=SimpleNamespace(publish=lambda _: None),
     )
     return node, clock, currents, states
+
+
+@pytest.mark.parametrize(('phase', 'limit_key'), [
+    ('OPEN', 'open_current_raw'),
+    ('CLOSE', 'max_close_current_raw'),
+    ('HOLD', 'hold_current_raw'),
+])
+def test_nokov_actuator_uses_phase_current_limit(mocap_homing_actuator, phase, limit_key):
+    node, clock, currents, _ = mocap_homing_actuator
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())['actuator']
+    limits = profile['current_grasp']
+    node.detector = M2006GraspDetector(CurrentGraspConfig(**limits))
+    node.pos_pid.kp = profile['pos_kp']
+    node.speed_pid.kp = profile['speed_kp']
+    node.speed_pid.ki = profile['speed_ki']
+    node.command_mode = profile['command_mode']
+    node.max_open_rpm = profile['max_open_rpm']
+    node.max_output_rpm = profile['max_output_rpm']
+    node.mapper.unwrapper.set_zero_here(0)
+    node.net_counts = node.mapper.delta_to_net_counts(.04)
+    node.last_feedback_mono = node.last_cmd_mono = clock.now
+    node.cmd_phase = phase
+    node.cmd_delta_m = .10
+    node.cmd_delta_dot_m_s = .6
+    node.motor_speed_rpm = -100 * node.mapper.cfg.gear_ratio
+    node._control_tick(None)
+    assert currents[-1] == limits[limit_key]
 
 
 def test_in_air_auto_home_waits_for_feedback_and_allows_manual_retry(mocap_homing_actuator):
@@ -765,6 +792,30 @@ def test_nokov_real_box_profile_plans_above_loaded_envelope():
                            initial_yaw=0., enforce_calibration=True)
     assert mission.end_time > mission.grasp_time > 0.
     np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1.e-8)
+
+
+def test_velocity_pregrasp_brakes_before_limit_and_corrects_overshoot():
+    actuator = ActuatorInterface()
+    mission = SimpleNamespace(
+        open_delta=.05, sample_winch=lambda t: (.045, .23) if t < .02 else (.06, .23),
+    )
+
+    braking = actuator.compute_command(mission, 0., .04, clamping=False)
+    assert braking.phase_cmd == 'OPEN'
+    assert braking.delta_target_m == .045
+    assert braking.delta_dot_m_s == pytest.approx(.10)
+
+    at_limit = actuator.compute_command(mission, .1, .05, clamping=False)
+    assert at_limit.delta_target_m == .05
+    assert at_limit.delta_dot_m_s == 0.
+
+    overshoot = actuator.compute_command(mission, .1, .0575, clamping=False)
+    assert overshoot.delta_dot_m_s == pytest.approx(-.06)
+
+    closing = actuator.compute_command(mission, 0., .05, clamping=True)
+    assert closing.phase_cmd == 'CLOSE'
+    assert closing.delta_target_m > mission.open_delta
+    assert closing.delta_dot_m_s > 0.
 
 
 def test_closed_loop_grasp_state_machine_confirmation_miss_and_drop():

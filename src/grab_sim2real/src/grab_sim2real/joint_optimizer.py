@@ -793,7 +793,10 @@ def joint_winch_velocity(plan, elapsed, actual_delta, max_speed, *, clamping, lo
         speed = min(speed, 0.) if delta >= plan.open_delta else speed
     command = speed + 8.*(delta - actual_delta)
     if not clamping:
-        command = min(command, (plan.open_delta - actual_delta)/.03)
+        # Slow positive travel near the entry limit. If already past it,
+        # let the tracking term bring the jaws back without a reverse spike.
+        remaining_travel = max(0., plan.open_delta - actual_delta)
+        command = min(command, remaining_travel/.10)
     if loaded:
         command = max(command, 0.)
     return float(np.clip(command, -max_speed, max_speed))
