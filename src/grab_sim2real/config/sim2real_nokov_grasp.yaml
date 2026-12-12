@@ -26,13 +26,13 @@ closure_timeout_s: 0.65
 # Target geometry & defaults
 use_static_target_without_mocap: false
 prepare_in_hover: true
-table_height_m: 0.85
+table_height_m: 0.68
 box_half_size_m: [0.075, 0.045, 0.045]
-target_center_m: [1.5, 0.0, 0.895]
+target_center_m: [1.5, 0.0, 0.725]
 target_yaw_rad: 0.0
 symmetric_target_yaw: true
 delivery_goal_relative_to_target: true
-# +0.40 m falls 0.02 m below the loaded envelope minimum of 1.315 m.
+# +0.40 m falls 0.02 m below the loaded envelope minimum of 1.145 m.
 delivery_goal_m: [2.0, 0.0, 0.45]
 grip_friction: 1.1
 grip_stiffness: 300.0

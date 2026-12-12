@@ -422,6 +422,49 @@ def test_manual_home_checks_flight_state_and_grasp_interlocks(mocap_homing_actua
     assert node.mapper.unwrapper.homed and states[-1][8] == 1.0
 
 
+@pytest.mark.parametrize('gap_error', [0.007, -0.007])
+def test_mocap_home_overcomes_static_friction_and_settles(mocap_homing_actuator, gap_error):
+    node, clock, currents, states = mocap_homing_actuator
+    node.armed = False
+    node.speed_pid.kp, node.speed_pid.ki = 35.0, 0.5
+    gap = node.home_gap_m + gap_error
+    node._mocap_gap = lambda now: gap
+    node.last_feedback_mono = clock.now
+    assert node._handle_home(None).success
+
+    dt = 0.01
+    output_rpm = 0.0
+    direction = math.copysign(1.0, gap_error)
+    for _ in range(int(node.home_timeout_s / dt) + 2):
+        clock.now += dt
+        node.last_px4_state_mono = node.last_feedback_mono = clock.now
+        in_tolerance = abs(gap - node.home_gap_m) <= node.home_gap_tolerance_m
+        node.motor_speed_rpm = output_rpm * node.mapper.cfg.gear_ratio
+        node._control_tick(None)
+        current = currents[-1]
+        assert abs(current) <= node.home_max_current_raw
+        if in_tolerance:
+            assert current * output_rpm <= 0.0
+            assert node.speed_pid.integral == 0.0
+        if node.homing_stage == 'NONE':
+            break
+
+        # This plant needs more current to start moving than to keep moving.
+        friction = 450 if abs(output_rpm) < 0.1 else 320
+        driven_rpm = math.copysign(max(0.0, abs(current) - friction) / 40.0, current)
+        output_rpm += 0.25 * (driven_rpm - output_rpm)
+        gap -= output_rpm * math.tau / 60 * node.mapper.cfg.spool_radius_m * dt
+
+    assert currents[0] * direction > 450
+    assert abs(gap - node.home_gap_m) <= node.home_gap_tolerance_m
+    assert node.mapper.unwrapper.homed
+    assert node.homing_stable_since is not None
+    assert clock.now - node.homing_stable_since >= 0.25
+    assert currents[-1] == 0
+    node._control_tick(None)
+    assert states[-1][8] == 1.0
+
+
 @pytest.fixture
 def live_hover_planner():
     class Time(float):
@@ -590,7 +633,7 @@ def test_nokov_real_box_profile_plans_above_loaded_envelope():
                                  if field.name in profile['actuator']})
     runtime = PlannerRuntime(planner, actuator)
     center = np.asarray(profile['target_center_m'])
-    assert planner.table_height_m == .85
+    assert planner.table_height_m == .68
     assert center[2] == pytest.approx(planner.table_height_m + planner.box_half_size_m[2])
     assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True

@@ -457,7 +457,8 @@ class M2006ActuatorNode:
                 return
 
             error = gap - self.home_gap_m
-            if abs(error) <= self.home_gap_tolerance_m and abs(output_rpm) <= 3.0:
+            in_tolerance = abs(error) <= self.home_gap_tolerance_m
+            if in_tolerance and abs(output_rpm) <= 3.0:
                 if self.homing_stable_since is None:
                     self.homing_stable_since = now
                 elif now - self.homing_stable_since >= 0.25:
@@ -472,11 +473,18 @@ class M2006ActuatorNode:
                     return
             else:
                 self.homing_stable_since = None
-            # A wider gap calls for closing. Use the normal output-shaft sign.
-            target_rpm = 0.0
-            if abs(error) > self.home_gap_tolerance_m:
-                target_rpm = self.mapper.cfg.direction * max(-30.0, min(30.0, 1200.0 * error))
-            current = self.speed_pid.update(target_rpm - output_rpm, dt, output_limit=self.home_max_current_raw)
+            if in_tolerance:
+                # Drop the approach integral and brake without building a new bias.
+                self.speed_pid.reset()
+                current = max(-self.home_max_current_raw,
+                              min(self.home_max_current_raw, -self.speed_pid.kp * output_rpm))
+            else:
+                # Keep enough speed demand to break static friction near the deadband.
+                approach_rpm = min(30.0, max(18.0, 1200.0 * abs(error)))
+                target_rpm = self.mapper.cfg.direction * math.copysign(approach_rpm, error)
+                current = self.speed_pid.update(
+                    target_rpm - output_rpm, dt, output_limit=self.home_max_current_raw,
+                )
             self._send_current_raw(int(round(current)))
             self.status_pub.publish(String(data=f'HOMING_MOCAP(gap={gap:.4f}m,error={error:+.4f}m)'))
 
