@@ -19,7 +19,7 @@
   <arg name="mocap_vehicle_topic" default="/vrpn_client_node/yyx/pose" />
   <arg name="enable_vrpn" default="$(eval str(arg('selected_pose_source')) in ['0', 'mocap'])" />
   <arg name="vrpn_server" default="192.168.1.15" />
-  <arg name="hover_altitude" default="1.20" />
+  <arg name="hover_altitude" default="1.40" />
   <arg name="lidar_odom_topic" default="/aft_mapped_to_init" />
   <arg name="lidar_to_body_pitch_deg" default="-25.3" />
   <arg name="config_file" default="$(find grab_sim2real)/config/sim2real_grasp.yaml" />

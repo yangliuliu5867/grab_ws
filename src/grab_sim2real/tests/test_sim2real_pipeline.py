@@ -750,7 +750,9 @@ def test_nokov_real_box_profile_plans_above_loaded_envelope():
                                  if field.name in profile['actuator']})
     runtime = PlannerRuntime(planner, actuator)
     center = np.asarray(profile['target_center_m'])
-    assert planner.table_height_m == .68
+    assert planner.table_height_m == .96
+    assert planner.grasp_speed_m_s == .60
+    assert planner.approach_speed_limit_m_s >= planner.grasp_speed_m_s
     assert center[2] == pytest.approx(planner.table_height_m + planner.box_half_size_m[2])
     assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True
@@ -1040,8 +1042,12 @@ def test_ros1_configs_launch_and_python38_compatibility():
     sim2real = launches[SIM2REAL_LAUNCH]
     assert sim2real.find("arg[@name='use_mocap_target']").get('default') == 'auto'
     assert sim2real.find("arg[@name='enable_residual']").get('default') == 'auto'
+    assert sim2real.find("arg[@name='hover_altitude']").get('default') == '1.40'
+    planner = sim2real.find(".//node[@type='grasp_planner_node.py']")
+    assert planner.find("param[@name='hover_altitude']").get('value') == '$(arg hover_altitude)'
     controllers = list(sim2real.iterfind(".//node[@type='single_offboard_fsm']"))
     assert len(controllers) == 1
+    assert controllers[0].find("param[@name='nmpc_hover_z']").get('value') == '$(arg hover_altitude)'
     assert controllers[0].find("param[@name='nmpc_ndob_enable']").get('value') == 'false'
     assert controllers[0].find("remap[@from='/mavros/setpoint_raw/attitude']").get('to') == '/fsm_ctrl/attitude_raw'
     assert launches[SWARM_LAUNCH].find("arg[@name='start_estimator']").get('default') == 'false'

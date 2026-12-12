@@ -13,7 +13,7 @@ estimator:
   mocap_to_world_yaw_deg: 180.0
 
 # Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
-grasp_speed_m_s: 0.40
+grasp_speed_m_s: 0.60
 approach_speed_limit_m_s: 1.20
 transfer_speed_limit_m_s: 0.80
 lift_through_speed_m_s: 0.25
@@ -26,13 +26,13 @@ closure_timeout_s: 0.65
 # Target geometry & defaults
 use_static_target_without_mocap: false
 prepare_in_hover: true
-table_height_m: 0.68
+table_height_m: 0.96
 box_half_size_m: [0.075, 0.045, 0.045]
-target_center_m: [1.5, 0.0, 0.725]
+target_center_m: [1.5, 0.0, 1.005]
 target_yaw_rad: 0.0
 symmetric_target_yaw: true
 delivery_goal_relative_to_target: true
-# +0.40 m falls 0.02 m below the loaded envelope minimum of 1.145 m.
+# +0.40 m falls 0.02 m below the loaded envelope minimum of 1.425 m.
 delivery_goal_m: [2.0, 0.0, 0.45]
 grip_friction: 1.1
 grip_stiffness: 300.0
