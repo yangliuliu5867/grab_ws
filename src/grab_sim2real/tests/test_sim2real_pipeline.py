@@ -331,6 +331,98 @@ def test_planner_node_aligns_symmetric_target_yaw(symmetric, start_xy, start_yaw
 
 
 @pytest.fixture
+def mocap_homing_actuator():
+    tree = ast.parse((PKG_ROOT / 'scripts' / 'm2006_actuator_node.py').read_text())
+    definitions = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    clock = SimpleNamespace(now=10.0)
+    extended_state = SimpleNamespace(LANDED_STATE_IN_AIR=2, LANDED_STATE_ON_GROUND=1)
+    rospy = SimpleNamespace(loginfo=lambda *args: None, logerr=lambda *args: None,
+                            logwarn_throttle=lambda *args: None)
+    namespace = dict(math=math, time=SimpleNamespace(monotonic=lambda: clock.now), rospy=rospy,
+                     ExtendedState=extended_state, M2006GraspDetector=M2006GraspDetector,
+                     Float64MultiArray=SimpleNamespace, Bool=SimpleNamespace, String=SimpleNamespace,
+                     TriggerResponse=SimpleNamespace)
+    exec(compile(ast.Module(body=definitions, type_ignores=[]), '<actuator node>', 'exec'), namespace)
+    node_type = namespace['M2006ActuatorNode']
+    node = node_type.__new__(node_type)
+    currents, states = [], []
+    pid = namespace['SimplePID']
+    vars(node).update(
+        _lock=threading.Lock(), control_hz=100.0, dry_run_sim=False, can_timeout_s=0.2,
+        armed=True, in_air=False, last_px4_state_mono=clock.now, last_extended_state_mono=-math.inf,
+        last_feedback_mono=-math.inf, auto_home_in_air=True, auto_home_attempted=False,
+        homing_stage='NONE', home_gap_m=0.2127, home_timeout_s=12.0, home_gap_tolerance_m=0.002,
+        encoder_raw=123, net_counts=0, motor_speed_rpm=0, current_raw=0,
+        cmd_delta_m=0.0, cmd_delta_dot_m_s=0.0, cmd_phase='STOP', cmd_timeout_s=0.25,
+        last_cmd_mono=-math.inf, last_control_phase='STOP', active_zero_hold=False,
+        mapper=SpoolMapper(SpoolMappingConfig(
+            calibrated=True, spool_radius_m=0.012, delta_max_m=0.18,
+            empty_close_delta_m=0.17, v_max_m_s=0.18,
+        )), detector=M2006GraspDetector(),
+        pos_pid=pid(1.0), speed_pid=pid(1.0), _mocap_gap=lambda now: 0.215,
+        home_max_current_raw=2400, _send_current_raw=currents.append,
+        state_pub=SimpleNamespace(publish=lambda msg: states.append(msg.data)),
+        grasp_pub=SimpleNamespace(publish=lambda _: None), status_pub=SimpleNamespace(publish=lambda _: None),
+    )
+    return node, clock, currents, states
+
+
+def test_in_air_auto_home_waits_for_feedback_and_allows_manual_retry(mocap_homing_actuator):
+    node, clock, currents, states = mocap_homing_actuator
+    node._extended_state_cb(SimpleNamespace(landed_state=2))
+    node._control_tick(None)
+    assert node.homing_stage == 'NONE'
+    assert not node.auto_home_attempted
+
+    node.last_feedback_mono = clock.now
+    node._control_tick(None)
+    assert node.homing_stage == 'MOCAP_GAP'
+    assert node.auto_home_attempted and currents[-1] != 0 and states[-1][8] == 0.0
+
+    clock.now += node.home_timeout_s + 0.1
+    node.last_px4_state_mono = node.last_feedback_mono = clock.now
+    node._extended_state_cb(SimpleNamespace(landed_state=2))
+    node._control_tick(None)
+    assert node.homing_stage == 'NONE' and currents[-1] == 0
+    assert not node.mapper.unwrapper.homed
+    node._extended_state_cb(SimpleNamespace(landed_state=0))
+    node._extended_state_cb(SimpleNamespace(landed_state=2))
+    node._control_tick(None)
+    assert node.homing_stage == 'NONE'
+    assert node._handle_home(None).success
+
+
+def test_manual_home_checks_flight_state_and_grasp_interlocks(mocap_homing_actuator):
+    node, clock, currents, states = mocap_homing_actuator
+    node.last_feedback_mono = clock.now
+    assert not node._handle_home(None).success
+    node._extended_state_cb(SimpleNamespace(landed_state=2))
+    clock.now += 1.01
+    node.last_feedback_mono = clock.now
+    assert not node._handle_home(None).success
+    node._extended_state_cb(SimpleNamespace(landed_state=2))
+    node.cmd_phase, node.last_cmd_mono = 'HOLD', clock.now
+    assert not node._handle_home(None).success
+    node.cmd_phase = 'STOP'
+    assert node._handle_home(None).success
+    node.armed = False
+    node._control_tick(None)
+    assert node.homing_stage == 'NONE' and currents[-1] == 0
+    assert states[-1][8] == 0.0
+
+    node._extended_state_cb(SimpleNamespace(landed_state=1))
+    assert not node.auto_home_attempted
+    assert node._handle_home(None).success
+    node._mocap_gap = lambda now: node.home_gap_m
+    node._control_tick(None)
+    clock.now += 0.26
+    node.last_feedback_mono = clock.now
+    node._control_tick(None)
+    node._control_tick(None)
+    assert node.mapper.unwrapper.homed and states[-1][8] == 1.0
+
+
+@pytest.fixture
 def live_hover_planner():
     class Time(float):
         def to_sec(self):

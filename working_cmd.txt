@@ -31,10 +31,11 @@ roslaunch mavros px4.launch fcu_url:=/dev/ttyACM0:921600
 cd ~/grab_ws && source devel/setup.bash
 roslaunch grab_sim2real sim2real_grasp.launch
 
-# 5) 地面未解锁、空爪无物体时，用左右端头动捕回零。
+# 5) 保持空爪。起飞后，飞控报告 IN_AIR 时，尚未回零的执行器会自动用左右端头动捕回零，避免地面摩擦卡滞。
+# 也可在地面未解锁时或空中 IN_AIR 且执行器空闲时，手动调用下方服务。回零中止后可手动重试。
+# 看到 mocap homing complete 后再开始抓取任务。若使用悬停预规划，保持 3 档，等 plan_ready 再按 5。
 # 默认 0° 距离为 0.212702 m，取自 hover_calib_20261209_190020.bag 中 tipleft 和 tipright 刚体原点的三维距离。
 # 来源包 SHA-256：ee5604e314294ba3b1737e4b1e5a86c0f560ea818b9b3e65ddabf818a61ff60f
-# 每次上电调用下方服务，等待 mocap homing complete。
 rosservice call /grab_sim2real/home_actuator
 # 双端头话题默认是 /vrpn_client_node/tipleft/pose 和 /vrpn_client_node/tipright/pose。
 # 名称不同时可通过 actuator/home_left_tip_topic 和 actuator/home_right_tip_topic 修改。

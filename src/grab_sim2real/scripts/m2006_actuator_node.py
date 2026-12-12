@@ -22,7 +22,7 @@ import time
 
 import rospy
 from geometry_msgs.msg import PoseStamped
-from mavros_msgs.msg import State
+from mavros_msgs.msg import ExtendedState, State
 from std_msgs.msg import Bool, Float64MultiArray, String
 from std_srvs.srv import Trigger, TriggerResponse
 
@@ -94,6 +94,7 @@ class M2006ActuatorNode:
         self.feedback_can_id = 0x200 + self.motor_id
         self.dry_run_sim = bool(_p('dry_run_sim', False))
         self.auto_zero_on_first_feedback = bool(_p('auto_zero_on_first_feedback', False))
+        self.auto_home_in_air = bool(_p('auto_home_in_air', True))
         self.active_zero_hold = bool(_p('active_zero_hold', True))
         self.home_max_current_raw = int(_p('home_max_current_raw', 2400))
         self.home_timeout_s = float(_p('home_timeout_s', 12.0))
@@ -176,7 +177,10 @@ class M2006ActuatorNode:
         self._lock = threading.Lock()
         self._can_tx_lock = threading.Lock()
         self.armed = False
+        self.in_air = False
         self.last_px4_state_mono = -math.inf
+        self.last_extended_state_mono = -math.inf
+        self.auto_home_attempted = False
         self.tip_poses = {}
         self.encoder_raw = 0
         self.net_counts = 0
@@ -190,6 +194,7 @@ class M2006ActuatorNode:
         self.last_control_phase = 'STOP'
         self.last_cmd_mono = 0.0
         self.homing_stage = 'NONE'
+        self.homing_in_air = False
         self.homing_start_mono = 0.0
         self.homing_stable_since = None
 
@@ -209,6 +214,7 @@ class M2006ActuatorNode:
         rospy.Subscriber('/grab_sim2real/actuator_cmd', Float64MultiArray, self._cmd_cb,
                          queue_size=10, tcp_nodelay=True)
         rospy.Subscriber('/mavros/state', State, self._mavros_state_cb, queue_size=5)
+        rospy.Subscriber('/mavros/extended_state', ExtendedState, self._extended_state_cb, queue_size=5)
         self.zero_srv = rospy.Service('/grab_sim2real/zero_actuator', Trigger, self._handle_zero)
         self.home_srv = rospy.Service('/grab_sim2real/home_actuator', Trigger, self._handle_home)
         self.teach_srv = rospy.Service('/grab_sim2real/teach_open_gap', Trigger, self._handle_teach_gap)
@@ -278,7 +284,8 @@ class M2006ActuatorNode:
                 first = not self.mapper.unwrapper.initialized
                 if not first and now - self.last_feedback_mono > self.can_timeout_s:
                     self.mapper.unwrapper.homed = False
-                    self.homing_stage = 'NONE'
+                    if self.homing_stage == 'MOCAP_GAP':
+                        self._abort_mocap_home_locked('CAN feedback interrupted')
                     self.last_cmd_mono = -math.inf
                 self.encoder_raw = enc
                 self.net_counts = self.mapper.unwrapper.update(enc)
@@ -293,6 +300,13 @@ class M2006ActuatorNode:
         with self._lock:
             self.armed = bool(msg.armed)
             self.last_px4_state_mono = time.monotonic() if msg.connected else -math.inf
+
+    def _extended_state_cb(self, msg: ExtendedState):
+        with self._lock:
+            self.in_air = (msg.landed_state == ExtendedState.LANDED_STATE_IN_AIR)
+            self.last_extended_state_mono = time.monotonic()
+            if msg.landed_state == ExtendedState.LANDED_STATE_ON_GROUND:
+                self.auto_home_attempted = False
 
     def _handle_zero(self, _req) -> TriggerResponse:
         with self._lock:
@@ -342,9 +356,17 @@ class M2006ActuatorNode:
         gap = math.dist(left[0], right[0])
         return gap if math.isfinite(gap) and gap > 0 else None
 
-    def _home_feedback_error(self, now):
-        if self.armed or now - self.last_px4_state_mono > 2.0:
-            return 'Requires a connected, disarmed PX4'
+    def _in_air_fresh(self, now):
+        return self.in_air and now - self.last_extended_state_mono <= 1.0
+
+    def _home_feedback_error(self, now, *, in_air=False):
+        if now - self.last_px4_state_mono > 2.0:
+            return 'Requires a connected PX4'
+        if in_air:
+            if not self.armed or not self._in_air_fresh(now):
+                return 'Requires armed PX4 and fresh IN_AIR state'
+        elif self.armed or self._in_air_fresh(now):
+            return 'Requires disarmed PX4 on the ground'
         if self.dry_run_sim or now - self.last_feedback_mono > self.can_timeout_s:
             return 'No live CAN feedback from M2006/C610'
         if not self.mapper.cfg.is_valid():
@@ -375,28 +397,46 @@ class M2006ActuatorNode:
             self.home_gap_m = gap
         return TriggerResponse(success=True, message=f'Saved nominal mocap marker separation {gap:.4f} m')
 
+    def _start_mocap_home_locked(self, now, *, in_air):
+        error = self._home_feedback_error(now, in_air=in_air)
+        if error or self.homing_stage != 'NONE':
+            return False, error or 'Homing already active'
+        if (self.detector.state == M2006GraspDetector.STATE_CONFIRMED
+                or (in_air and self.cmd_phase != 'STOP' and now - self.last_cmd_mono <= self.cmd_timeout_s)):
+            return False, 'Requires an idle, empty actuator'
+        if self.detector.state == M2006GraspDetector.STATE_THERMAL_FAULT:
+            return False, 'Actuator thermal fault'
+        if self.home_gap_m is None:
+            return False, 'Set known open zero and call /grab_sim2real/teach_open_gap first'
+        if self._mocap_gap(now) is None:
+            return False, 'Need fresh synchronized left/right tip poses'
+        # Track relative travel during homing without declaring a physical zero.
+        self.mapper.unwrapper.set_zero_here(self.encoder_raw)
+        self.mapper.unwrapper.homed = False
+        self.net_counts = 0
+        self.homing_stage = 'MOCAP_GAP'
+        self.homing_in_air = in_air
+        if in_air:
+            self.auto_home_attempted = True
+        self.homing_start_mono = now
+        self.homing_stable_since = None
+        self.last_cmd_mono = -math.inf
+        self.pos_pid.reset()
+        self.speed_pid.reset()
+        self.detector.reset(preserve_thermal=True)
+        return True, 'Started mocap open-gap homing (ensure jaws are EMPTY)'
+
     def _handle_home(self, _req):
         with self._lock:
-            now = time.monotonic()
-            error = self._home_feedback_error(now)
-            if error or self.homing_stage != 'NONE':
-                return TriggerResponse(success=False, message=error or 'Homing already active')
-            if self.home_gap_m is None:
-                return TriggerResponse(success=False, message='Set known open zero and call /grab_sim2real/teach_open_gap first')
-            if self._mocap_gap(now) is None:
-                return TriggerResponse(success=False, message='Need fresh synchronized left/right tip poses')
-            # Track relative travel during homing without declaring a physical zero.
-            self.mapper.unwrapper.set_zero_here(self.encoder_raw)
-            self.mapper.unwrapper.homed = False
-            self.net_counts = 0
-            self.homing_stage = 'MOCAP_GAP'
-            self.homing_start_mono = now
-            self.homing_stable_since = None
-            self.last_cmd_mono = -math.inf
-            self.pos_pid.reset()
-            self.speed_pid.reset()
-            self.detector.reset(preserve_thermal=True)
-        return TriggerResponse(success=True, message='Started mocap open-gap homing (ensure jaws are EMPTY)')
+            ok, msg = self._start_mocap_home_locked(time.monotonic(), in_air=self.armed)
+        return TriggerResponse(success=ok, message=msg)
+
+    def _abort_mocap_home_locked(self, reason):
+        self.homing_stage = 'NONE'
+        self.speed_pid.reset()
+        self._send_current_raw(0)
+        rospy.logerr('M2006 mocap homing aborted: %s', reason)
+        self.status_pub.publish(String(data='HOMING_MOCAP_ABORTED'))
 
     def _step_mocap_home(self, dt):
         with self._lock:
@@ -407,15 +447,13 @@ class M2006ActuatorNode:
             output_rpm = self.motor_speed_rpm / self.mapper.cfg.gear_ratio
             snap = self.detector.update(stamp_s=now, current_raw=self.current_raw, delta_m=0.0,
                                         delta_dot_m_s=0.0, phase_cmd='STOP')
-            failure = self._home_feedback_error(now)
+            failure = self._home_feedback_error(now, in_air=self.homing_in_air)
+            self._publish_actuator_state(0.0, 0.0, snap, fault=bool(failure) or snap.thermal_fault,
+                                         ready=False)
             if failure or (gap is None or self.mapper.unwrapper.jump_fault or snap.thermal_fault
                            or now - self.homing_start_mono > self.home_timeout_s
                            or abs(self.mapper.counts_to_delta_m(self.net_counts)) > self.mapper.cfg.delta_max_m):
-                self.homing_stage = 'NONE'
-                self.speed_pid.reset()
-                self._send_current_raw(0)
-                rospy.logerr('M2006 mocap homing aborted: %s', failure or 'mocap, timeout, travel or actuator fault')
-                self.status_pub.publish(String(data='HOMING_MOCAP_ABORTED'))
+                self._abort_mocap_home_locked(failure or 'mocap, timeout, travel or actuator fault')
                 return
 
             error = gap - self.home_gap_m
@@ -465,6 +503,15 @@ class M2006ActuatorNode:
         dt = 1.0 / self.control_hz
 
         with self._lock:
+            if (self.auto_home_in_air and self.armed and self._in_air_fresh(now_mono)
+                    and not self.mapper.unwrapper.homed and self.homing_stage == 'NONE'
+                    and not self.auto_home_attempted):
+                ok, msg = self._start_mocap_home_locked(now_mono, in_air=True)
+                if ok:
+                    rospy.loginfo('Auto-triggered in-air M2006 mocap homing')
+                else:
+                    rospy.logwarn_throttle(5.0, 'Waiting for in-air M2006 auto-homing: %s', msg)
+            homing = self.homing_stage == 'MOCAP_GAP'
             can_alive = self.dry_run_sim or ((now_mono - self.last_feedback_mono) <= self.can_timeout_s)
             calibrated = self.mapper.cfg.is_valid()
             homed = self.mapper.unwrapper.homed
@@ -476,7 +523,6 @@ class M2006ActuatorNode:
             target_delta = self.cmd_delta_m
             target_rate = self.cmd_delta_dot_m_s
             phase_cmd = self.cmd_phase
-            homing = self.homing_stage == 'MOCAP_GAP'
 
         if homing:
             self._step_mocap_home(dt)
@@ -555,20 +601,7 @@ class M2006ActuatorNode:
                 return
             self._send_current_raw(current_out if self.mapper.unwrapper.homed else 0)
 
-        state_msg = Float64MultiArray()
-        state_msg.data = [
-            float(delta_m),
-            float(delta_dot),
-            float(snap.filtered_current_amp),
-            1.0 if snap.confirmed else 0.0,
-            1.0 if snap.empty_limit else 0.0,
-            1.0 if snap.load_lost else 0.0,
-            1.0 if hardware_fault else 0.0,
-            float(snap.thermal_ratio),
-            1.0 if ready else 0.0,
-        ]
-        self.state_pub.publish(state_msg)
-        self.grasp_pub.publish(Bool(data=snap.confirmed))
+        self._publish_actuator_state(delta_m, delta_dot, snap, fault=hardware_fault, ready=ready)
 
         if not calibrated:
             status_text = 'UNCALIBRATED(locked)'
@@ -581,6 +614,20 @@ class M2006ActuatorNode:
         else:
             status_text = f'{snap.state}(d={delta_m:.3f}m,I={snap.filtered_current_amp:.2f}A,th={snap.thermal_ratio:.0%})'
         self.status_pub.publish(String(data=status_text))
+
+    def _publish_actuator_state(self, delta_m, delta_dot, snap, *, fault, ready):
+        self.state_pub.publish(Float64MultiArray(data=[
+            float(delta_m),
+            float(delta_dot),
+            float(snap.filtered_current_amp),
+            1.0 if snap.confirmed else 0.0,
+            1.0 if snap.empty_limit else 0.0,
+            1.0 if snap.load_lost else 0.0,
+            1.0 if fault else 0.0,
+            float(snap.thermal_ratio),
+            1.0 if ready else 0.0,
+        ]))
+        self.grasp_pub.publish(Bool(data=snap.confirmed))
 
     def _shutdown(self):
         self._control_timer.shutdown()
