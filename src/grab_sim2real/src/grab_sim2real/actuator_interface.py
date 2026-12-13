@@ -25,6 +25,7 @@ class ActuatorConfig:
     preclosure_lead_s: float = 0.08
     entry_gap_margin_m: float = 0.020
     grip_compression_m: float = 0.008
+    fast_close_delta_m: float | None = None
 
     def is_flight_calibrated(self) -> bool:
         return (
@@ -80,6 +81,14 @@ class ActuatorInterface:
     def __init__(self, config: ActuatorConfig | None = None):
         self.config = ActuatorConfig() if config is None else config
         self.kinematics = self.config.resolve_kinematics()
+        fast_close = self.config.fast_close_delta_m
+        if fast_close is not None:
+            empty_close = self.config.empty_close_delta_m
+            close_limit = self.kinematics.delta_max if empty_close is None else min(
+                self.kinematics.delta_max, empty_close,
+            )
+            if not 0. < fast_close < close_limit:
+                raise ValueError('fast_close_delta_m must be below the calibrated closing limit')
 
     def stop_command(self, measured_delta_m: float | None = None, *, hold_load: bool = False) -> ActuatorCommand:
         delta = float(0.0 if measured_delta_m is None else np.clip(measured_delta_m, 0.0, self.kinematics.delta_max))
@@ -120,6 +129,11 @@ class ActuatorInterface:
                 vel_cmd = max(vel_cmd, 0.0)
 
         delta_target = float(np.clip(ref_delta, 0.0, self.kinematics.delta_max))
+        fast_close = self.config.fast_close_delta_m
+        if is_clamping and not loaded and fast_close is not None:
+            delta_target = max(delta_target, fast_close)
+            if current_delta < fast_close - .002:
+                vel_cmd = self.kinematics.v_max
         if loaded and measured_delta_m is not None:
             # Never command opening while carrying payload
             delta_target = max(delta_target, float(np.clip(measured_delta_m, 0.0, self.kinematics.delta_max)))

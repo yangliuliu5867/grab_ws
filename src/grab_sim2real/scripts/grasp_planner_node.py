@@ -35,6 +35,8 @@ class GraspPlannerNode:
     def __init__(self):
         rospy.init_node('grasp_planner_node')
 
+        min_clamp = rospy.get_param('~mocap_min_clamp_delta_m', None)
+        fast_close = rospy.get_param('~actuator/fast_close_delta_m', None)
         p_cfg = PlannerConfig(
             vehicle_mass_kg=float(rospy.get_param('~vehicle_mass_kg', 1.875)),
             payload_mass_kg=float(rospy.get_param('~payload_mass_kg', 0.30)),
@@ -54,6 +56,7 @@ class GraspPlannerNode:
             require_grasp_confirmation=bool(rospy.get_param('~require_grasp_confirmation', True)),
             grasp_confirm_mode=str(rospy.get_param('~grasp_confirm_mode', 'current')),
             mocap_close_hold_s=float(rospy.get_param('~mocap_close_hold_s', 0.15)),
+            mocap_min_clamp_delta_m=None if min_clamp is None else float(min_clamp),
             mocap_firm_delta_tolerance_m=float(rospy.get_param('~mocap_firm_delta_tolerance_m', 0.008)),
             mocap_lift_grace_s=float(rospy.get_param('~mocap_lift_grace_s', 0.55)),
             mocap_min_rise_m=float(rospy.get_param('~mocap_min_rise_m', 0.04)),
@@ -76,6 +79,7 @@ class GraspPlannerNode:
             preclosure_lead_s=float(rospy.get_param('~actuator/preclosure_lead_s', 0.08)),
             entry_gap_margin_m=float(rospy.get_param('~actuator/entry_gap_margin_m', 0.020)),
             grip_compression_m=float(rospy.get_param('~actuator/grip_compression_m', 0.008)),
+            fast_close_delta_m=None if fast_close is None else float(fast_close),
         )
         self.runtime = PlannerRuntime(p_cfg, a_cfg)
 

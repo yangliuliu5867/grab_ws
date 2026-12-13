@@ -6,7 +6,7 @@ allows full unit & integration testing in any Python 3.8+ environment.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 from time import perf_counter
@@ -119,6 +119,7 @@ class PlannerConfig:
     miss_window_timeout_s: float = 0.45
     closure_timeout_s: float = 0.65
     tip_depth_m: float = 0.0
+    mocap_min_clamp_delta_m: float | None = None
 
     def __post_init__(self):
         if self.grasp_confirm_mode not in ('current', 'mocap_carry'):
@@ -131,6 +132,8 @@ class PlannerConfig:
             raise ValueError('Mocap carry thresholds must be finite and positive')
         if self.mocap_carry_vertical_m > self.mocap_loss_vertical_m:
             raise ValueError('Mocap carry vertical distance must not exceed the loss distance')
+        if self.mocap_min_clamp_delta_m is not None and not 0. < self.mocap_min_clamp_delta_m < math.inf:
+            raise ValueError('mocap_min_clamp_delta_m must be finite and positive')
 
 
 class PlannerRuntime:
@@ -149,6 +152,9 @@ class PlannerRuntime:
     def __init__(self, planner_cfg: PlannerConfig | None = None,
                  actuator_cfg: ActuatorConfig | None = None):
         self.cfg = PlannerConfig() if planner_cfg is None else planner_cfg
+        if (self.cfg.grasp_confirm_mode == 'current' and actuator_cfg is not None
+                and actuator_cfg.fast_close_delta_m is not None):
+            actuator_cfg = replace(actuator_cfg, fast_close_delta_m=None)
         self.actuator = ActuatorInterface(actuator_cfg)
         self.mission: GraspMission | None = None
         self.hover_seed: JointOptPlan | None = None
@@ -168,6 +174,7 @@ class PlannerRuntime:
         self.mocap_clamp_since_s: float | None = None
         self.mocap_confirm_hold_pos: np.ndarray | None = None
         self.mocap_lift_started_s: float | None = None
+        self.mocap_lift_z_bridge: MinimumJerk | None = None
         self.box_z0: float | None = None
         self.mocap_loss_since_s: float | None = None
 
@@ -359,6 +366,18 @@ class PlannerRuntime:
         assert self.mission is not None
         return self.mission.firm_time + self.capture_delay_s + max(.22, self.cfg.mocap_close_hold_s + .10)
 
+    def _build_mocap_lift_z_bridge(self, elapsed_s: float):
+        from .minco import MinimumJerk
+        assert self.mission is not None
+        duration = self.LIFT_BRIDGE_DURATION_S
+        join_t = elapsed_s - self.capture_delay_s + duration
+        firm_position = self.mission.sample(self.mission.firm_time)[0]
+        p1, v1, a1, _, _ = self.mission.sample(join_t)
+        self.mocap_lift_z_bridge = MinimumJerk(
+            [[firm_position[2]], [p1[2]]], [duration],
+            end_velocity=v1[2:], end_acceleration=a1[2:],
+        )
+
     def _sample_active_reference(self, query_elapsed_s: float, *, lift_allowed: bool,
                                  preview_lift: bool, lift_hold_t: float | None):
         if self.exec_phase == 'failed' or self.mission is None:
@@ -378,6 +397,14 @@ class PlannerRuntime:
         mission_t = float(np.clip(t_q + (self.time_shift_s if lift_allowed else -self.capture_delay_s),
                                   0.0, self.mission.end_time))
         p, v, a, yaw, yd = self.mission.execution_sample(mission_t, lift_allowed=lift_allowed or preview_lift)
+        if preview_lift and mission_t >= self.mission.firm_time:
+            firm_z = self.mission.sample(self.mission.firm_time)[0][2]
+            p, v, a = np.r_[p[:2], firm_z], np.r_[v[:2], 0.], np.r_[a[:2], 0.]
+        elif lift_allowed and self.mocap_lift_z_bridge is not None:
+            local_t = t_q - self.mocap_lift_started_s
+            if 0. <= local_t < self.mocap_lift_z_bridge.knots[-1]:
+                z, vz, az = self.mocap_lift_z_bridge(local_t)
+                p, v, a = np.r_[p[:2], z], np.r_[v[:2], vz], np.r_[a[:2], az]
         if lift_hold_t is not None:
             return np.asarray(p, dtype=float), np.zeros(3), np.zeros(3), float(yaw), 0.0
         return np.asarray(p, dtype=float), np.asarray(v, dtype=float), np.asarray(a, dtype=float), float(yaw), float(yd)
@@ -500,8 +527,13 @@ class PlannerRuntime:
                 )
                 if mocap_carry:
                     firm_delta, _ = self.mission.sample_winch(self.mission.firm_time)
+                    min_clamp = self.cfg.mocap_min_clamp_delta_m
+                    fast_close = self.actuator.config.fast_close_delta_m
+                    if min_clamp is None and fast_close is not None:
+                        min_clamp = fast_close - .003
+                    threshold = max(firm_delta - self.cfg.mocap_firm_delta_tolerance_m, min_clamp or 0.)
                     near_firm_delta = (measured_delta_m is not None
-                                       and measured_delta_m >= firm_delta - self.cfg.mocap_firm_delta_tolerance_m)
+                                       and measured_delta_m >= threshold)
                     if not near_firm_delta:
                         self.mocap_clamp_since_s = None
                     elif self.mocap_clamp_since_s is None:
@@ -520,6 +552,7 @@ class PlannerRuntime:
                         self.mocap_lift_started_s = t
                         # Keep the same trajectory clock used in the preview.
                         self.time_shift_s = -self.capture_delay_s
+                        self._build_mocap_lift_z_bridge(t)
                     else:
                         self.confirmed_latch = True
                         self._build_lift_bridge(t, pos_w, vel_w)

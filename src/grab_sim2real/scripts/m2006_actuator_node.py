@@ -133,6 +133,15 @@ class M2006ActuatorNode:
             v_max_m_s=(None if _p('v_max_m_s', None) is None else float(_p('v_max_m_s', None))),
         )
         self.mapper = SpoolMapper(spool_cfg)
+        fast_close = _p('fast_close_delta_m', None)
+        if _p('grasp_confirm_mode', None) == 'current':
+            fast_close = None
+        self.fast_close_delta_m = None if fast_close is None else float(fast_close)
+        if self.fast_close_delta_m is not None and (
+            delta_max is None or empty_close is None
+            or not 0. < self.fast_close_delta_m < min(float(delta_max), float(empty_close))
+        ):
+            raise ValueError('fast_close_delta_m must be below the calibrated closing limit')
 
         gcfg = acfg.get('current_grasp', {}) if isinstance(acfg, dict) else {}
 
@@ -639,6 +648,9 @@ class M2006ActuatorNode:
                 # In velocity-mode OPEN, the planner rate already includes
                 # position feedback and braking at the entry opening limit.
                 rpm_cmd = self.mapper.delta_dot_to_output_rpm(target_rate)
+                fast_close = self.fast_close_delta_m if effective_phase == 'CLOSE' else None
+                if fast_close is not None:
+                    safe_target_delta = min(close_limit, max(safe_target_delta, fast_close))
                 near_close_target = effective_phase == 'CLOSE' and delta_m >= safe_target_delta - .002
                 if near_close_target:
                     # Replace the tracking loop near contact so planner feedforward cannot overdrive the grip.
@@ -646,6 +658,8 @@ class M2006ActuatorNode:
                     rpm_cmd = self.mapper.delta_dot_to_output_rpm(seek_rate)
                     current_limit = min(current_limit, self.detector.cfg.hold_current_raw)
                     self.pos_pid.reset()
+                elif fast_close is not None and delta_m < fast_close - .002:
+                    rpm_cmd = self.mapper.delta_dot_to_output_rpm(self.mapper.cfg.v_max_m_s)
                 elif effective_phase == 'CLOSE' or self.command_mode == 'position':
                     pos_rad = self.mapper.counts_to_output_rad(net_counts)
                     target_rad = self.mapper.delta_to_output_rad(safe_target_delta)

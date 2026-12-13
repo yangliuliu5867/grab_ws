@@ -380,6 +380,7 @@ def mocap_homing_actuator():
         home_gap_tolerance_m=node_type.DEFAULT_HOME_GAP_TOLERANCE_M,
         encoder_raw=123, net_counts=0, motor_speed_rpm=0, current_raw=0,
         cmd_delta_m=0.0, cmd_delta_dot_m_s=0.0, cmd_phase='STOP', cmd_timeout_s=0.25,
+        fast_close_delta_m=None,
         last_cmd_mono=-math.inf, last_control_phase='STOP', active_zero_hold=False,
         mapper=SpoolMapper(SpoolMappingConfig(
             calibrated=True, spool_radius_m=0.012, delta_max_m=0.18,
@@ -543,6 +544,34 @@ def test_nokov_close_soft_seek_overrides_fast_feedforward_at_target(nokov_actuat
     node._control_tick(None)
     assert direction * currents[-1] == node.detector.cfg.hold_current_raw
     assert states[-1][3] == 0.
+
+
+def test_nokov_fast_close_keeps_full_rate_until_soft_seek(nokov_actuator, nokov_real_box_profile):
+    node, clock, currents, states = nokov_actuator
+    _, _, actuator = nokov_real_box_profile
+    node.fast_close_delta_m = actuator.fast_close_delta_m
+    assert node.fast_close_delta_m == .138
+    node.cmd_phase = 'CLOSE'
+    node.cmd_delta_m, node.cmd_delta_dot_m_s = .096, .06
+    node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(.30) * node.mapper.cfg.gear_ratio
+    for delta in (.048, .096, .120, .135):
+        node.net_counts = node.mapper.delta_to_net_counts(delta)
+        node._control_tick(None)
+        assert currents[-1] == node.detector.cfg.max_close_current_raw
+        clock.now += .01
+
+    node.net_counts = node.mapper.delta_to_net_counts(.138)
+    node._control_tick(None)
+    assert currents[-1] == 0
+    node.motor_speed_rpm = 0
+    node._control_tick(None)
+    assert currents[-1] == node.detector.cfg.hold_current_raw
+
+    clock.now += node.detector.cfg.startup_blanking_s
+    node.net_counts = node.mapper.delta_to_net_counts(node.detector.cfg.empty_close_delta_m) + 1
+    node._control_tick(None)
+    assert currents[-1] == 0
+    assert states[-1][3:5] == [0., 1.]
 
 
 def test_in_air_auto_home_waits_for_feedback_and_allows_manual_retry(mocap_homing_actuator):
@@ -1229,17 +1258,24 @@ def test_velocity_pregrasp_brakes_before_limit_and_corrects_overshoot():
     assert closing.delta_dot_m_s > 0.
 
 
-@pytest.fixture
-def nokov_235315_mission(nokov_real_box_profile):
+@pytest.fixture(params=['235315', '001439'])
+def nokov_high_speed_mission(nokov_real_box_profile, request):
     _, planner, actuator = nokov_real_box_profile
     runtime = PlannerRuntime(planner, actuator)
-    # Hover pre-solve at 11.622 s in 235315.bag.
-    box = np.array([.90131031, -.16943799, 1.02523311])
-    yaw = 3.10865201 - math.pi
+    # Last hover pre-solve input from each bag.
+    if request.param == '235315':
+        start = [-.75875664, -.14117409, 1.38873231]
+        velocity = [-.04268890, -.00666050, .00037838]
+        box = np.array([.90131031, -.16943799, 1.02523311])
+        yaw, initial_yaw = 3.10865201 - math.pi, .00466285
+    else:
+        start = [-.95661414, -.12239223, 1.40261781]
+        velocity = [-.00327779, -.041102875, .00193607]
+        box = np.array([.85040189, -.16500184, 1.02455123])
+        yaw, initial_yaw = -3.09733158 + math.pi, .00913311
     axis = np.array([math.cos(yaw), math.sin(yaw), 0.])
     mission = runtime.plan(
-        [-.75875664, -.14117409, 1.38873231], [-.04268890, -.00666050, .00037838],
-        box, yaw, [box[0] + 1.50, box[1], 1.425], initial_yaw=.00466285,
+        start, velocity, box, yaw, [box[0] + 1.50, box[1], 1.425], initial_yaw=initial_yaw,
         enforce_calibration=True,
     )
     rotation = flat_rotation(np.zeros(3), yaw)
@@ -1257,25 +1293,26 @@ def nokov_235315_mission(nokov_real_box_profile):
     return runtime, mission, axis, step
 
 
-def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_235315_mission):
-    runtime, mission, axis, step = nokov_235315_mission
+def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_high_speed_mission):
+    runtime, mission, axis, step = nokov_high_speed_mission
     entry_delay = .05
     closing = mission.grasp_time + entry_delay
     confirming = mission.firm_time + entry_delay + .005
-    lift = confirming + runtime.cfg.mocap_close_hold_s + .005
-    firm_delta = mission.sample_winch(mission.firm_time)[0]
-    closing_delta = firm_delta - runtime.cfg.mocap_firm_delta_tolerance_m - .004
+    clamp_reached = confirming + .025
+    lift = clamp_reached + runtime.cfg.mocap_close_hold_s + .005
+    firm_z = mission.sample(mission.firm_time)[0][2]
 
     steps = [
         (mission.grasp_time - .20, 'approach', mission.open_delta),
         (closing - .01, 'approach', mission.open_delta),
         (closing, 'closing', mission.open_delta),
-        (confirming - .02, 'closing', closing_delta),
-        (confirming, 'contact_confirm', firm_delta),
-        (lift - .02, 'contact_confirm', firm_delta),
-        (lift, 'lift', firm_delta),
-        (lift + .02, 'lift', firm_delta),
-        (lift + runtime.cfg.mocap_lift_grace_s - .01, 'lift', firm_delta),
+        (confirming - .02, 'closing', .096),
+        (confirming, 'contact_confirm', .134),
+        (clamp_reached, 'contact_confirm', .135),
+        (lift - .02, 'contact_confirm', .148),
+        (lift, 'lift', .148),
+        (lift + .02, 'lift', .148),
+        (lift + runtime.cfg.mocap_lift_grace_s - .01, 'lift', .148),
     ]
     for t, phase, delta in steps:
         # A lagging velocity measurement at confirmation must not reset the planned reference.
@@ -1286,14 +1323,41 @@ def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_2
         assert act.phase_cmd == {'approach': 'OPEN', 'closing': 'CLOSE',
                                  'contact_confirm': 'CLOSE', 'lift': 'HOLD'}[phase]
         anchor = min(t, mission.grasp_time) if phase == 'approach' else t - entry_delay
-        expected = [np.hstack(mission.sample(anchor + i * HORIZON_DT)) for i in range(HORIZON_POINTS)]
-        np.testing.assert_allclose(horizon, expected, atol=1.e-9)
+        times = anchor + np.arange(HORIZON_POINTS) * HORIZON_DT
+        expected = np.array([np.hstack(mission.sample(i)) for i in times])
+        horizontal = [0, 1, 3, 4, 6, 7, 9, 10]
+        vertical = [2, 5, 8]
+        np.testing.assert_allclose(horizon[:, horizontal], expected[:, horizontal], atol=1.e-9)
+        if phase != 'lift':
+            after_firm = times >= mission.firm_time
+            np.testing.assert_allclose(horizon[~after_firm], expected[~after_firm], atol=1.e-9)
+            flat = horizon[after_firm][:, vertical]
+            np.testing.assert_allclose(flat, np.broadcast_to([firm_z, 0., 0.], flat.shape), atol=1.e-9)
+        if phase in ('closing', 'contact_confirm') and delta <= .135:
+            assert act.delta_target_m == pytest.approx(.138)
+            assert act.delta_dot_m_s == pytest.approx(.65)
+        if t == lift:
+            np.testing.assert_allclose(horizon[0, vertical], [firm_z, 0., 0.], atol=1.e-9)
+            assert horizon[-1, 2] > firm_z
         np.testing.assert_allclose(cmd['velocity'], horizon[0, 3:6])
         assert np.min(horizon[:, 3:6] @ axis) >= .55
 
+    duration = runtime.LIFT_BRIDGE_DURATION_S
+    endpoint = np.hstack(runtime.mocap_lift_z_bridge(duration))
+    nominal = np.hstack(mission.sample(lift - entry_delay + duration))
+    np.testing.assert_allclose(endpoint, nominal[vertical], atol=1.e-9)
 
-def test_nokov_mocap_carry_stalled_claws_hold_then_timeout(nokov_235315_mission):
-    runtime, mission, axis, step = nokov_235315_mission
+
+def test_nokov_fast_close_empty_stroke_aborts_before_lift(nokov_high_speed_mission):
+    runtime, mission, _, step = nokov_high_speed_mission
+    step(mission.grasp_time, mission.open_delta)
+    cmd, _, act = step(mission.firm_time, runtime.actuator.config.empty_close_delta_m)
+    assert cmd['fail_reason'] == 'empty_stroke_limit_missed_object'
+    assert cmd['phase'] == 'failed' and not cmd['loaded'] and act.phase_cmd == 'STOP'
+
+
+def test_nokov_mocap_carry_stalled_claws_hold_then_timeout(nokov_high_speed_mission):
+    runtime, mission, axis, step = nokov_high_speed_mission
     closing = mission.grasp_time + .05
     cmd, _, act = step(closing, 0.)
     assert cmd['phase'] == 'closing' and act.phase_cmd == 'CLOSE'
