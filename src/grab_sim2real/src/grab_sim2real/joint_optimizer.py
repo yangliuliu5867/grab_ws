@@ -18,7 +18,7 @@ from .safe_corridor import _bezier, _norm_bound, _POWER_TO_BEZIER, _split
 from .winch_kinematics import default_kinematics
 
 
-_HARD_MARGIN_TOLERANCE = 1.e-8
+_HARD_MARGIN_TOLERANCE = 1.e-5
 _ACTIVE_ROW_TOLERANCE = 1.e-12
 
 

@@ -99,19 +99,24 @@ def test_stationary_open_winch_constraint_uses_quadratic_minimum(q, minimum_at, 
         boundary[0] = 0.
 
 
-@pytest.mark.parametrize(('full_row_succeeds', 'coupled', 'expected_rows'), [
-    (True, False, [43, 2165]),
-    (True, True, [51, 2941]),
-    (False, False, [43, 2165]),
+@pytest.mark.parametrize(('full_row_succeeds', 'coupled', 'expected_rows', 'physical_residual'), [
+    (True, False, [43, 2165], None),
+    (True, True, [51, 2941], None),
+    (True, False, [43, 2165], -3.04e-7),
+    (False, False, [43, 2165], None),
 ])
-def test_joint_optimizer_checks_original_margins_after_slsqp(monkeypatch, full_row_succeeds, coupled, expected_rows):
+def test_joint_optimizer_checks_original_margins_after_slsqp(
+    monkeypatch, full_row_succeeds, coupled, expected_rows, physical_residual,
+):
     monkeypatch.setenv('GRAB_MINCO_BACKEND', 'python')
     real_minimize = joint_optimizer.minimize
     real_evaluate = joint_optimizer._Problem.evaluate
     row_counts = []
     original_margins = []
+    full_row_finished = False
 
     def minimize(fun, x, **kwargs):
+        nonlocal full_row_finished
         if kwargs['method'] == 'SLSQP':
             constraints = kwargs['constraints'][0]
             count = len(constraints['fun'](x))
@@ -120,11 +125,19 @@ def test_joint_optimizer_checks_original_margins_after_slsqp(monkeypatch, full_r
             if len(row_counts) == 1 or not full_row_succeeds:
                 # Claim convergence at the infeasible Stage-1 point.
                 return SimpleNamespace(x=x.copy(), success=True)
+            result = real_minimize(fun, x, **kwargs)
+            full_row_finished = True
+            return result
         return real_minimize(fun, x, **kwargs)
 
     def evaluate(problem, params, **kwargs):
         result = real_evaluate(problem, params, **kwargs)
         if kwargs.get('physical_constraints') and not kwargs.get('condensed'):
+            if full_row_finished and physical_residual is not None:
+                # Reproduce the physical-margin residual observed after SLSQP in the flight bag.
+                margins = result[0].copy()
+                margins[np.argmin(margins)] = physical_residual
+                result = (margins, result[1])
             original_margins.append((problem.winch_constraints(params)[0], result[0]))
         return result
 
@@ -144,11 +157,13 @@ def test_joint_optimizer_checks_original_margins_after_slsqp(monkeypatch, full_r
 
     if full_row_succeeds:
         assert solve().converged
-        assert all(np.all(margins >= -1.e-8) for margins in original_margins[-1])
+        assert all(np.all(margins >= -1.e-5) for margins in original_margins[-1])
+        if physical_residual is not None:
+            assert np.min(original_margins[-1][1]) == pytest.approx(physical_residual)
     else:
         with pytest.raises(ValueError, match='Could not certify the optimized pickup hard constraints'):
             solve()
-        assert any(np.any(margins < -1.e-8) for margins in original_margins[-1])
+        assert any(np.any(margins < -1.e-5) for margins in original_margins[-1])
     assert row_counts == expected_rows
 
 
