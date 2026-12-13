@@ -792,6 +792,9 @@ def live_hover_planner():
         def to_sec(self):
             return float(self)
 
+        def is_zero(self):
+            return self == 0.
+
         def __sub__(self, other):
             return Time(float(self) - other)
 
@@ -814,9 +817,11 @@ def live_hover_planner():
     rospy = SimpleNamespace(
         Time=SimpleNamespace(now=lambda: now), Duration=float,
         loginfo=lambda *args: None, logwarn=lambda fmt, *args: warnings.append(fmt % args),
+        loginfo_throttle=lambda *args: None,
     )
     namespace = dict(
         math=math, np=np, rospy=rospy, target_pose_mismatch=target_pose_mismatch,
+        _quat_to_yaw=lambda _: 0.0,
         String=lambda data: data, Bool=lambda data: data, PlannerRuntime=lambda *args: candidate,
         threading=SimpleNamespace(Thread=lambda target, args, daemon:
                                   SimpleNamespace(start=lambda: queued.append((target, args)))),
@@ -849,6 +854,29 @@ def live_hover_planner():
 
     return SimpleNamespace(node=node, now=now, queued=queued, phases=phases, warnings=warnings,
                            seeds=seeds, seed=seed, candidate=candidate, solve_queued=solve_queued)
+
+
+def test_live_target_checks_source_age_and_rejects_reordered_poses(live_hover_planner):
+    node, now = live_hover_planner.node, live_hover_planner.now
+    time = type(now)
+    node.target_rx_time = None
+    msg = SimpleNamespace(header=SimpleNamespace(stamp=time(0.)), pose=SimpleNamespace(
+        position=SimpleNamespace(x=1., y=0., z=1.), orientation=SimpleNamespace(x=0., y=0., z=0., w=1.),
+    ))
+    for stamp in (time(0.), now - .40):
+        msg.header.stamp = stamp
+        node._target_cb(msg)
+        assert node.target_rx_time is None
+
+    msg.header.stamp = now - .02
+    node._target_cb(msg)
+    assert node._target_pose_fresh(now, .10)
+    msg.pose.position.x = 2.
+    for stamp in (now - .02, now - .04):
+        msg.header.stamp = stamp
+        node._target_cb(msg)
+        assert node.target_center[0] == 1.
+    assert not node._target_pose_fresh(time(10.09), .10)
 
 
 @pytest.mark.parametrize(('previous_cmd', 'landing_cmd'), [(5, 4), (0, 4), (5, 3)])
@@ -984,13 +1012,14 @@ def nokov_real_box_profile():
     return profile, planner, actuator
 
 
-def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_real_box_profile):
+def test_nokov_real_box_solves_high_speed_grasp_and_delivery(nokov_real_box_profile):
     _, planner, actuator = nokov_real_box_profile
-    assert planner.grasp_speed_m_s == 1.00
-    assert planner.approach_speed_limit_m_s == 1.24
-    assert planner.transfer_speed_limit_m_s == 1.00
-    assert planner.lift_through_speed_m_s == .62
-    assert actuator.preclosure_lead_s == .12
+    assert planner.grasp_speed_m_s == 1.15
+    assert 1.38 <= planner.approach_speed_limit_m_s <= 1.42
+    assert planner.transfer_speed_limit_m_s == 1.15
+    assert planner.transfer_acceleration_limit_m_s2 == 1.60
+    assert .68 <= planner.lift_through_speed_m_s <= .74
+    assert actuator.preclosure_lead_s == .135
 
     runtime = PlannerRuntime(planner, actuator)
     start, center, goal = [0., 0., 1.40], [1.65, .12, 1.045], [3.15, .12, 1.425]
@@ -1001,18 +1030,43 @@ def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_rea
     assert mission.end_time > mission.transfer_time == mission.firm_time > mission.grasp_time > 0.
     for constraint in runtime.CRITICAL_VIOLATION_LIMITS:
         assert mission.pickup.constraint_violations[constraint] < 1e-3, constraint
-    assert mission.sample(mission.grasp_time)[1][0] == pytest.approx(planner.grasp_speed_m_s, abs=.055)
+    assert mission.sample(mission.grasp_time)[1][0] == pytest.approx(planner.grasp_speed_m_s, abs=.065)
     assert mission.sample(mission.firm_time)[1][0] >= planner.lift_through_speed_m_s - 1e-5
     _, departure_velocity, _ = mission.transfer.sample_many(np.linspace(0., mission.transfer.knots[1], 101))
     assert np.min(departure_velocity[:, 0]) >= -1e-8
-    _, transfer_velocity, _ = mission.transfer.sample_many(np.linspace(0., mission.transfer.knots[-1], 201))
+    _, transfer_velocity, transfer_accel = mission.transfer.sample_many(np.linspace(0., mission.transfer.knots[-1], 201))
     assert np.max(np.linalg.norm(transfer_velocity, axis=1)) <= planner.transfer_speed_limit_m_s + 1e-7
+    assert np.max(np.linalg.norm(transfer_accel, axis=1)) <= planner.transfer_acceleration_limit_m_s2 + 1e-7
     np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1e-8)
 
-    _, before_lead = runtime.sample_step(mission.grasp_time - .13)
+    _, before_lead = runtime.sample_step(mission.grasp_time - .145)
     _, during_lead = runtime.sample_step(mission.grasp_time - .10)
     assert before_lead.phase_cmd == 'OPEN'
     assert during_lead.phase_cmd == 'CLOSE'
+
+
+def test_nokov_003218_grasp_plan_accepts_full_axial_speed_margin(nokov_real_box_profile):
+    profile, planner, actuator = nokov_real_box_profile
+    runtime = PlannerRuntime(planner, actuator)
+    # Vehicle and target poses at FSM command 5 in the 003218 bag.
+    center = np.array([.79397681, -.18030376, 1.02427060])
+    goal = np.array(profile['delivery_goal_m'])
+    goal[:2] += center[:2]
+    yaw = 3.13682762 - math.pi
+    mission = runtime.plan([-.90619004, -.16909328, 1.37583208],
+                           [-.01718562, .02128908, -.00425588], center, yaw, goal,
+                           initial_yaw=.00371578, enforce_calibration=True)
+    assert mission.loaded_mode == 'joint'
+    rotation = flat_rotation(np.zeros(3), yaw)
+    kin = runtime.actuator.kinematics
+    pos = mission.contact_center - rotation @ kin.tip_center_body(mission.open_delta)
+    for axial_speed, expected in ((1.45, True), (1.451, False)):
+        in_window, _, local_velocity = check_dynamic_grasp_window(
+            mission, pos, axial_speed * rotation[:, 0], rotation, mission.open_delta, kin,
+            contact_speed_m_s=planner.grasp_speed_m_s,
+        )
+        assert local_velocity[0] == pytest.approx(axial_speed)
+        assert in_window is expected
 
 
 def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(nokov_real_box_profile):
@@ -1464,12 +1518,12 @@ def test_mocap_carry_keeps_box_confirmed_through_delivery_height_dip(mocap_carry
     assert rt.mocap_loss_since_s is None
 
 
-@pytest.mark.parametrize('failure', ['never_rose', 'dropped', 'vertical_separation', 'detached', 'stale'])
+@pytest.mark.parametrize('failure', ['never_rose', 'no_lift_pose', 'dropped', 'vertical_separation', 'detached'])
 def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure):
     case = mocap_carry_mission
     rt, step = case.runtime, case.step
     check_t = _start_mocap_carry_lift(case) + rt.cfg.mocap_lift_grace_s + .01
-    if failure != 'never_rose':
+    if failure not in ('never_rose', 'no_lift_pose'):
         cmd, _, _ = step(check_t, case.held)
         assert cmd['loaded']
         # A single dropout followed by fresh valid motion clears the debounce.
@@ -1478,7 +1532,7 @@ def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure
         assert cmd['loaded']
         check_t += .06
     bad_box = {'never_rose': case.box, 'dropped': case.box, 'vertical_separation': case.held,
-               'detached': case.held + [.25, 0., 0.], 'stale': None}[failure]
+               'detached': case.held + [.25, 0., 0.], 'no_lift_pose': None}[failure]
     drone = (bad_box + [0., 0., .41] if failure in ('dropped', 'vertical_separation') else case.vehicle)
     cmd, _, act = step(check_t, bad_box, position=drone)
     assert cmd['phase'] != 'failed' and act.phase_cmd == 'HOLD'
@@ -1493,6 +1547,35 @@ def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure
     assert not cmd['loaded'] and act.phase_cmd == 'HOLD'
     np.testing.assert_allclose(horizon[:, :3], np.broadcast_to(drone, (HORIZON_POINTS, 3)))
     np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
+
+
+@pytest.mark.parametrize('phase', ['transfer', 'delivery_hold'])
+@pytest.mark.parametrize('restored_pose', ['held', 'dropped', 'detached', 'empty_limit'])
+def test_confirmed_mocap_carry_survives_dropout_and_checks_recovery(mocap_carry_mission, phase, restored_pose):
+    case = mocap_carry_mission
+    rt, mission, step = case.runtime, case.mission, case.step
+    elapsed = _start_mocap_carry_lift(case) + rt.cfg.mocap_lift_grace_s + .01
+    assert step(elapsed, case.held)[0]['loaded']
+    if phase == 'delivery_hold':
+        elapsed = mission.end_time - rt.time_shift_s + .01
+        assert step(elapsed, case.held)[0]['phase'] == phase
+
+    # The aircraft continues beyond the carry radius while the last box sample expires.
+    for dt, dx in ((.05, .05), (.20, .16), (.40, .28)):
+        drone = case.vehicle + [dx, 0., 0.]
+        cmd, _, act = step(elapsed + dt, None, position=drone)
+        assert cmd['phase'] == phase and cmd['loaded'] and act.phase_cmd == 'HOLD'
+
+    target = {'held': case.held + [.28, 0., 0.], 'dropped': drone - [0., 0., .50],
+              'detached': case.held, 'empty_limit': None}[restored_pose]
+    cmd, _, act = step(elapsed + .42, target, position=drone,
+                       actuator_empty_limit=restored_pose == 'empty_limit')
+    if restored_pose == 'held':
+        assert cmd['phase'] == phase and cmd['loaded'] and act.phase_cmd == 'HOLD'
+    else:
+        assert cmd['phase'] == 'failed' and not cmd['loaded']
+        assert cmd['fail_reason'] == ('empty_stroke_limit_missed_object' if restored_pose == 'empty_limit'
+                                      else 'load_lost_in_flight')
 
 
 @pytest.mark.parametrize('after_lift', [False, True])
@@ -1952,3 +2035,23 @@ def test_mocap_target_tracker_batch_alignment_velocity_and_reacquire():
     pos_reacq, _, ok_s3 = tracker.update([2.0, 0.0, 0.49], [0.0, 0.0, 0.0, 1.0], stamp_s=1.20)
     assert ok_s3
     assert np.allclose(pos_reacq, [1.0, 2.0, 0.45], atol=1e-6)
+
+
+def test_mocap_carry_tracker_does_not_refresh_exact_repeated_poses():
+    tracker = MocapTargetTracker(MocapTargetConfig(timeout_s=.10, reject_repeated_pose=True))
+    q = [0., 0., 0., 1.]
+    _, _, accepted = tracker.update([0., 0., 1.], q, 1.)
+    assert accepted
+    filtered, _, accepted = tracker.update([.05, 0., 1.], q, 1.02)
+    assert accepted and filtered[0] < .05
+
+    for stamp in (1.02, 1.04, 1.14):
+        repeated, _, accepted = tracker.update([.05, 0., 1.], q, stamp)
+        assert not accepted
+        np.testing.assert_array_equal(repeated, filtered)
+    assert not tracker.is_fresh(1.14)
+    _, _, accepted = tracker.update([.08, 0., 1.], q, 1.13)
+    assert not accepted
+    recovered, _, accepted = tracker.update([.10, 0., 1.], q, 1.15)
+    assert accepted and tracker.is_fresh(1.15)
+    np.testing.assert_array_equal(recovered, [.10, 0., 1.])

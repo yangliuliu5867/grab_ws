@@ -13,10 +13,12 @@ estimator:
   mocap_to_world_yaw_deg: 180.0
 
 # Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
-grasp_speed_m_s: 1.00
-approach_speed_limit_m_s: 1.24
-transfer_speed_limit_m_s: 1.00
-lift_through_speed_m_s: 0.62
+grasp_speed_m_s: 1.15
+approach_speed_limit_m_s: 1.42
+transfer_speed_limit_m_s: 1.15
+# Allow the incoming acceleration at firm contact in the certified loaded spline.
+transfer_acceleration_limit_m_s2: 1.60
+lift_through_speed_m_s: 0.72
 # Keep the loaded departure moving through the mocap confirmation horizon.
 loaded_departure_forward_m: 0.65
 yaw_rate_limit_rad_s: 1.20
@@ -76,7 +78,7 @@ actuator:
   max_open_rpm: 411.0                 # Keep OPEN near the previous 0.55 m/s ceiling
   origin_offset_body_m: [0.0, 0.0, 0.0]  # Both localizer and contact model use the yyx origin.
   command_mode: "velocity"
-  preclosure_lead_s: 0.12
+  preclosure_lead_s: 0.135
   fast_close_delta_m: 0.138
   entry_gap_margin_m: 0.030
   grip_compression_m: 0.008
@@ -125,7 +127,7 @@ mocap:
   vel_ema_alpha: 0.25
   max_jump_m: 0.30
   reacquire_after_rejects: 5
-  timeout_s: 0.25
+  timeout_s: 0.10  # Max source-frame age for carry geometry checks.
 
 # Use NMPC without the 500 g CTBR PPO checkpoint for the 200 g box.
 enable_residual: false

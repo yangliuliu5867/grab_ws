@@ -43,6 +43,7 @@ class GraspPlannerNode:
             grasp_speed_m_s=float(rospy.get_param('~grasp_speed_m_s', 0.40)),
             approach_speed_limit_m_s=float(rospy.get_param('~approach_speed_limit_m_s', 1.20)),
             transfer_speed_limit_m_s=float(rospy.get_param('~transfer_speed_limit_m_s', 0.80)),
+            transfer_acceleration_limit_m_s2=float(rospy.get_param('~transfer_acceleration_limit_m_s2', 1.20)),
             lift_through_speed_m_s=float(rospy.get_param('~lift_through_speed_m_s', 0.25)),
             loaded_departure_forward_m=float(rospy.get_param('~loaded_departure_forward_m', 0.35)),
             yaw_rate_limit_rad_s=float(rospy.get_param('~yaw_rate_limit_rad_s', 1.20)),
@@ -94,6 +95,7 @@ class GraspPlannerNode:
         self.frame_id = str(rospy.get_param('~frame_id', 'world'))
         self.state_timeout_s = float(rospy.get_param('~state_timeout_s', 0.25))
         self.target_timeout_s = float(rospy.get_param('~target_timeout_s', 0.35))
+        self.mocap_timeout_s = float(rospy.get_param('~mocap/timeout_s', 0.25))
         self.use_static_target_without_mocap = bool(rospy.get_param('~use_static_target_without_mocap', False))
         if self.use_static_target_without_mocap and p_cfg.grasp_confirm_mode == 'mocap_carry':
             raise ValueError('mocap_carry requires a live mocap target')
@@ -225,10 +227,15 @@ class GraspPlannerNode:
         q = msg.pose.orientation
         if not all(map(math.isfinite, (p.x, p.y, p.z, q.x, q.y, q.z, q.w))):
             return
+        stamp = msg.header.stamp
+        if stamp.is_zero() or abs((rospy.Time.now() - stamp).to_sec()) > self.target_timeout_s:
+            return
         with self._lock:
+            if self.target_rx_time is not None and stamp <= self.target_rx_time:
+                return
             self.target_center = np.array([p.x, p.y, p.z], dtype=float)
             self.target_yaw = _quat_to_yaw(q)
-            self.target_rx_time = rospy.Time.now() if msg.header.stamp.is_zero() else msg.header.stamp
+            self.target_rx_time = stamp
         rospy.loginfo_throttle(2.0, 'Mocap target pose: pos=%s yaw=%.3f rad',
                                np.round(self.target_center, 3).tolist(), self.target_yaw)
 
@@ -304,9 +311,10 @@ class GraspPlannerNode:
             return 'M2006 actuator not calibrated/homed/ready'
         return None
 
-    def _target_pose_fresh(self, now):
+    def _target_pose_fresh(self, now, timeout_s=None):
+        timeout_s = self.target_timeout_s if timeout_s is None else timeout_s
         return (self.target_rx_time is not None
-                and abs((now - self.target_rx_time).to_sec()) <= self.target_timeout_s)
+                and abs((now - self.target_rx_time).to_sec()) <= timeout_s)
 
     def _start_state(self):
         return (self.pos.copy(), self.vel.copy(), self.yaw,
@@ -559,7 +567,7 @@ class GraspPlannerNode:
             quat = self.quat_xyzw.copy()
             gyro = self.gyro.copy()
             t_vel = self.target_vel.copy()
-            box = self.target_center if self._target_pose_fresh(now) else None
+            box = self.target_center if self._target_pose_fresh(now, self.mocap_timeout_s) else None
             m_delta = self.measured_delta
             m_delta_dot = self.measured_delta_dot
             confirmed = self.grasp_confirmed

@@ -39,6 +39,7 @@ class MocapTargetBridgeNode:
             max_jump_m=float(_p('max_jump_m', 0.30)),
             reacquire_after_rejects=int(_p('reacquire_after_rejects', 5)),
             timeout_s=float(_p('timeout_s', 0.25)),
+            reject_repeated_pose=rospy.get_param('~grasp_confirm_mode', 'current') == 'mocap_carry',
         )
         self.tracker = MocapTargetTracker(cfg)
         # In dual-mocap mode (drone + target in same VRPN world), keep auto_align_on_startup=False!
@@ -115,7 +116,10 @@ class MocapTargetBridgeNode:
             return
         p = msg.pose.position
         q = msg.pose.orientation
-        stamp = rospy.Time.now() if msg.header.stamp.is_zero() else msg.header.stamp
+        now = rospy.Time.now()
+        stamp = msg.header.stamp
+        if stamp.is_zero() or abs((now - stamp).to_sec()) > self.tracker.cfg.timeout_s:
+            return
         try:
             pos, yaw, accepted = self.tracker.update(
                 [p.x, p.y, p.z], [q.x, q.y, q.z, q.w], stamp.to_sec(),
@@ -123,7 +127,7 @@ class MocapTargetBridgeNode:
         except ValueError:
             return
         if not accepted:
-            rospy.logwarn_throttle(1.0, 'Rejected mocap target jump > max_jump_m (or non-monotonic stamp)')
+            rospy.logwarn_throttle(1.0, 'Rejected mocap target jump, duplicate pose, or non-increasing stamp')
             return
 
         out = PoseStamped()

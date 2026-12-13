@@ -78,7 +78,7 @@ def check_dynamic_grasp_window(
     local_pos = target_rot.T @ (pos_w + r_tip_w - mission.contact_center)
     local_rel_vel = target_rot.T @ (v_tip_w - t_vel_w)
 
-    max_axial_speed = max(0.35, min(1.40, float(contact_speed_m_s) + 0.30))
+    max_axial_speed = max(0.35, min(1.60, float(contact_speed_m_s) + 0.30))
     in_window = (
         -0.095 <= local_pos[0] <= 0.045
         and abs(local_pos[1]) < 0.055
@@ -120,10 +120,13 @@ class PlannerConfig:
     closure_timeout_s: float = 0.65
     tip_depth_m: float = 0.0
     mocap_min_clamp_delta_m: float | None = None
+    transfer_acceleration_limit_m_s2: float = 1.20
 
     def __post_init__(self):
         if self.grasp_confirm_mode not in ('current', 'mocap_carry'):
             raise ValueError('grasp_confirm_mode must be current or mocap_carry')
+        if not 0.0 < self.transfer_acceleration_limit_m_s2 < math.inf:
+            raise ValueError('Transfer acceleration limit must be finite and positive')
         limits = (self.mocap_close_hold_s, self.mocap_firm_delta_tolerance_m,
                   self.mocap_lift_grace_s, self.mocap_min_rise_m,
                   self.mocap_max_horizontal_distance_m, self.mocap_carry_vertical_m,
@@ -177,6 +180,7 @@ class PlannerRuntime:
         self.mocap_lift_z_bridge: MinimumJerk | None = None
         self.box_z0: float | None = None
         self.mocap_loss_since_s: float | None = None
+        self.mocap_carry_pose_missing = False
 
     @property
     def hold_load(self) -> bool:
@@ -190,6 +194,11 @@ class PlannerRuntime:
 
     def _mocap_carry_lost(self, t, box, pos_w):
         if t - self.mocap_lift_started_s < self.cfg.mocap_lift_grace_s:
+            return False
+        if self.confirmed_latch and box is None:
+            # Only fresh box poses are evidence of separation after confirmed pickup.
+            self.mocap_carry_pose_missing = True
+            self.mocap_loss_since_s = None
             return False
         carried = False
         if box is not None and np.linalg.norm(box[:2] - pos_w[:2]) <= self.cfg.mocap_max_horizontal_distance_m:
@@ -205,7 +214,10 @@ class PlannerRuntime:
                            and box[2] - self.box_z0 >= self.cfg.mocap_min_rise_m)
         if carried:
             self.confirmed_latch = True
+            self.mocap_carry_pose_missing = False
             self.mocap_loss_since_s = None
+        elif self.mocap_carry_pose_missing:
+            return True
         elif self.mocap_loss_since_s is None:
             self.mocap_loss_since_s = t
         return self.mocap_loss_since_s is not None and t - self.mocap_loss_since_s >= self.cfg.mocap_loss_debounce_s
@@ -246,6 +258,7 @@ class PlannerRuntime:
                 tip_depth=self.cfg.tip_depth_m,
                 preload_force=self.cfg.preload_force_n,
                 transfer_speed_limit=self.cfg.transfer_speed_limit_m_s,
+                transfer_acceleration_limit=self.cfg.transfer_acceleration_limit_m_s2,
                 approach_speed_limit=self.cfg.approach_speed_limit_m_s,
                 grip_friction=self.cfg.grip_friction,
                 grip_stiffness=self.cfg.grip_stiffness,
@@ -739,6 +752,7 @@ class MocapTargetConfig:
     max_jump_m: float = 0.30
     reacquire_after_rejects: int = 5
     timeout_s: float = 0.25
+    reject_repeated_pose: bool = False
 
 
 class MocapTargetTracker:
@@ -752,6 +766,8 @@ class MocapTargetTracker:
         self.filtered_yaw: float | None = None
         self.filtered_vel = np.zeros(3, dtype=float)
         self.last_stamp_s: float | None = None
+        self._last_input_stamp_s: float | None = None
+        self._last_raw_pose: tuple | None = None
         self._consecutive_rejects = 0
 
     def align_from_vehicle_poses(self, vehicle_odom_pos, vehicle_odom_yaw: float,
@@ -765,6 +781,9 @@ class MocapTargetTracker:
         self.filtered_pos = None
         self.filtered_yaw = None
         self.filtered_vel = np.zeros(3, dtype=float)
+        self.last_stamp_s = None
+        self._last_input_stamp_s = None
+        self._last_raw_pose = None
         self._consecutive_rejects = 0
         return self.t_xyz.copy(), self.t_yaw
 
@@ -781,6 +800,9 @@ class MocapTargetTracker:
         self.filtered_pos = None
         self.filtered_yaw = None
         self.filtered_vel = np.zeros(3, dtype=float)
+        self.last_stamp_s = None
+        self._last_input_stamp_s = None
+        self._last_raw_pose = None
         self._consecutive_rejects = 0
         return self.t_xyz.copy(), self.t_yaw
 
@@ -788,11 +810,16 @@ class MocapTargetTracker:
         pos_m = np.asarray(mocap_pos, dtype=float)
         if not np.all(np.isfinite(pos_m)) or not np.isfinite(stamp_s):
             raise ValueError('Nonfinite mocap position or timestamp')
-        if self.last_stamp_s is not None and float(stamp_s) < self.last_stamp_s:
-            # Non-monotonic packet: reject without corrupting filter
+        if self._last_input_stamp_s is not None and stamp_s <= self._last_input_stamp_s:
             return self.filtered_pos.copy(), float(self.filtered_yaw), False
 
         rot_m = quaternion_to_rotation_matrix(*mocap_quat_xyzw)
+        self._last_input_stamp_s = float(stamp_s)
+        raw_pose = (*pos_m, *mocap_quat_xyzw)
+        if self.cfg.reject_repeated_pose and raw_pose == self._last_raw_pose:
+            # A new timestamp on an identical raw pose must not refresh the carry sample.
+            self._consecutive_rejects = 0
+            return self.filtered_pos.copy(), float(self.filtered_yaw), False
         box_m = pos_m + rot_m @ np.asarray(self.cfg.marker_to_box_offset_body_m, dtype=float)
         yaw_m = float(np.arctan2(rot_m[1, 0], rot_m[0, 0]))
 
@@ -801,29 +828,19 @@ class MocapTargetTracker:
         pos_odom = rot_align @ box_m + self.t_xyz
         yaw_odom = _wrap_angle(yaw_m + self.t_yaw)
 
-        if self.filtered_pos is None:
+        if self.filtered_pos is not None and np.linalg.norm(pos_odom - self.filtered_pos) > self.cfg.max_jump_m:
+            self._consecutive_rejects += 1
+            if (self.cfg.reacquire_after_rejects <= 0
+                    or self._consecutive_rejects < self.cfg.reacquire_after_rejects):
+                return self.filtered_pos.copy(), float(self.filtered_yaw), False
+            self.filtered_pos = None
+
+        if self.filtered_pos is None or not self.is_fresh(stamp_s):
+            # Start the filter at the recovered pose so pre-gap coordinates cannot bias it.
             self.filtered_pos = pos_odom
             self.filtered_yaw = yaw_odom
             self.filtered_vel = np.zeros(3, dtype=float)
-            self._consecutive_rejects = 0
         else:
-            jump = float(np.linalg.norm(pos_odom - self.filtered_pos))
-            if jump > self.cfg.max_jump_m:
-                self._consecutive_rejects += 1
-                if (
-                    self.cfg.reacquire_after_rejects > 0
-                    and self._consecutive_rejects >= self.cfg.reacquire_after_rejects
-                ):
-                    # Box was genuinely repositioned on table; re-initialize filter cleanly
-                    self.filtered_pos = pos_odom
-                    self.filtered_yaw = yaw_odom
-                    self.filtered_vel = np.zeros(3, dtype=float)
-                    self._consecutive_rejects = 0
-                    self.last_stamp_s = float(stamp_s)
-                    return self.filtered_pos.copy(), float(self.filtered_yaw), True
-                return self.filtered_pos.copy(), float(self.filtered_yaw), False
-
-            self._consecutive_rejects = 0
             prev_pos = self.filtered_pos.copy()
             a = float(np.clip(self.cfg.ema_alpha, 0.05, 1.0))
             self.filtered_pos = (1.0 - a) * self.filtered_pos + a * pos_odom
@@ -835,8 +852,10 @@ class MocapTargetTracker:
                     av = float(np.clip(self.cfg.vel_ema_alpha, 0.05, 1.0))
                     self.filtered_vel = (1.0 - av) * self.filtered_vel + av * raw_vel
 
+        self._consecutive_rejects = 0
+        self._last_raw_pose = raw_pose
         self.last_stamp_s = float(stamp_s)
         return self.filtered_pos.copy(), float(self.filtered_yaw), True
 
     def is_fresh(self, now_s: float) -> bool:
-        return self.last_stamp_s is not None and (float(now_s) - self.last_stamp_s) <= self.cfg.timeout_s
+        return self.last_stamp_s is not None and abs(float(now_s) - self.last_stamp_s) <= self.cfg.timeout_s
