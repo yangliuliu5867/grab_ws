@@ -1587,7 +1587,7 @@ def test_roslaunch_pose_source_routing(monkeypatch):
     assert params['/grasp_planner_node/mocap_loss_vertical_m'] == .40
     assert params['/ctbr_residual_node/enable_residual'] is False
     assert '/ctbr_residual_node/enable_residual_override' not in params
-    assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == -.8
+    assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 0.5
     assert '/mocap_target_bridge/mocap_target_topic' not in params
     assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/box/pose'
     nodes, params = load(
