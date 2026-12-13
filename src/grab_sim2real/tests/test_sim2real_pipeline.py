@@ -944,20 +944,49 @@ def test_live_hover_waits_out_vehicle_velocity_jitter(live_hover_planner):
     assert len(hover.queued) == 1
 
 
-def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
+@pytest.fixture
+def nokov_real_box_profile():
     profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
     planner = PlannerConfig(**{field.name: profile[field.name] for field in fields(PlannerConfig)
                                if field.name in profile})
     actuator = ActuatorConfig(**{field.name: profile['actuator'][field.name] for field in fields(ActuatorConfig)
                                  if field.name in profile['actuator']})
+    return profile, planner, actuator
+
+
+def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_real_box_profile):
+    _, planner, actuator = nokov_real_box_profile
+    assert planner.grasp_speed_m_s == 1.00
+    assert planner.approach_speed_limit_m_s == 1.50
+    assert planner.transfer_speed_limit_m_s == 1.00
+    assert planner.lift_through_speed_m_s == .71
+
+    runtime = PlannerRuntime(planner, actuator)
+    start, center, goal = [0., 0., 1.40], [1.65, .12, 1.045], [2.65, .12, 1.425]
+    mission = runtime.plan(start, np.zeros(3), center, 0., goal,
+                           initial_yaw=0., enforce_calibration=True)
+
+    assert mission.loaded_mode == 'joint'
+    assert mission.end_time > mission.transfer_time == mission.firm_time > mission.grasp_time > 0.
+    for constraint in runtime.CRITICAL_VIOLATION_LIMITS:
+        assert mission.pickup.constraint_violations[constraint] < 1e-3, constraint
+    assert mission.sample(mission.grasp_time)[1][0] == pytest.approx(1.00, abs=.05)
+    assert mission.sample(mission.firm_time)[1][0] >= planner.lift_through_speed_m_s - 1e-5
+    _, departure_velocity, _ = mission.transfer.sample_many(np.linspace(0., mission.transfer.knots[1], 101))
+    assert np.min(departure_velocity[:, 0]) >= -1e-8
+    _, transfer_velocity, _ = mission.transfer.sample_many(np.linspace(0., mission.transfer.knots[-1], 201))
+    assert np.max(np.linalg.norm(transfer_velocity, axis=1)) <= planner.transfer_speed_limit_m_s + 1e-7
+    np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1e-8)
+
+
+def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(nokov_real_box_profile):
+    profile, planner, actuator = nokov_real_box_profile
     assert planner.grasp_confirm_mode == 'mocap_carry'
     runtime = PlannerRuntime(replace(planner, grasp_confirm_mode='current'), actuator)
     center = np.array([.82, -.07, 1.005])
     start = np.array([-.35, 0., 1.4])
     velocity = np.zeros(3)
     assert planner.table_height_m == .96
-    assert planner.grasp_speed_m_s == .60
-    assert planner.approach_speed_limit_m_s >= planner.grasp_speed_m_s
     assert center[2] == pytest.approx(planner.table_height_m + planner.box_half_size_m[2])
     assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True
@@ -993,9 +1022,11 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
     late_time = mission.grasp_time + .42
     assert late_time > mission.firm_time
 
-    def step(elapsed, position, speed=.60, **kwargs):
+    contact_speed = planner.grasp_speed_m_s
+
+    def step(elapsed, position, **kwargs):
         return runtime.step_closed_loop(
-            elapsed_s=elapsed, pos_world=position, vel_world=axis * speed, quat_xyzw=quat,
+            elapsed_s=elapsed, pos_world=position, vel_world=axis * contact_speed, quat_xyzw=quat,
             measured_delta_m=mission.open_delta, **kwargs,
         )
 
@@ -1018,9 +1049,12 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
         np.testing.assert_allclose(row, np.r_[p, v, a, yaw_ref, yaw_rate])
 
     # Retain forward reference through a 60 ms confirmation hold and stop at firm if still unconfirmed.
-    closing, _, _ = step(late_time + .06, entry_position + .036 * axis)
+    contact_position = entry_position + .06 * contact_speed * axis
+    closing, _, _ = step(late_time + .06, contact_position)
     assert closing['phase'] == 'closing'
-    assert closing['velocity'] @ axis == pytest.approx(planner.grasp_speed_m_s, abs=.14)
+    planned_velocity = mission.execution_sample(mission.grasp_time + .06, lift_allowed=False)[1]
+    np.testing.assert_allclose(closing['velocity'], planned_velocity, atol=1e-10)
+    assert closing['velocity'] @ axis >= planner.lift_through_speed_m_s
     waiting, _, _ = step(late_time + mission.firm_time - mission.grasp_time + .01, entry_position)
     assert waiting['phase'] == 'contact_confirm'
     np.testing.assert_array_equal(waiting['velocity'], np.zeros(3))
@@ -1040,20 +1074,15 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
     runtime.reset_execution_state()
     runtime.exec_phase = 'approach'
     step(late_time, entry_position)
-    contact_position = entry_position + .036 * axis
     lifted, horizon, act = step(late_time + .06, contact_position, grasp_confirmed=True)
     assert lifted['phase'] == 'lift'
     assert lifted['loaded'] and act.phase_cmd == 'HOLD'
     np.testing.assert_allclose(horizon[0, :3], contact_position)
-    np.testing.assert_allclose(horizon[0, 3:6], .60 * axis)
+    np.testing.assert_allclose(horizon[0, 3:6], contact_speed * axis)
 
 
-def test_nokov_plan_keeps_forward_speed_at_lift_handoff_from_bag_start():
-    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
-    planner = PlannerConfig(**{field.name: profile[field.name] for field in fields(PlannerConfig)
-                               if field.name in profile})
-    actuator = ActuatorConfig(**{field.name: profile['actuator'][field.name] for field in fields(ActuatorConfig)
-                                 if field.name in profile['actuator']})
+def test_nokov_plan_keeps_forward_speed_at_lift_handoff_from_bag_start(nokov_real_box_profile):
+    _, planner, actuator = nokov_real_box_profile
     runtime = PlannerRuntime(planner, actuator)
     # Nokov odometry and box pose at mission activation in the 191428 bag.
     yaw = .028183
