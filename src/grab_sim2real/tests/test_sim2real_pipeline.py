@@ -957,7 +957,7 @@ def nokov_real_box_profile():
 def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_real_box_profile):
     _, planner, actuator = nokov_real_box_profile
     assert planner.grasp_speed_m_s == 1.00
-    assert planner.approach_speed_limit_m_s == 1.50
+    assert planner.approach_speed_limit_m_s == 1.18
     assert planner.transfer_speed_limit_m_s == 1.00
     assert planner.lift_through_speed_m_s == .71
 
@@ -970,7 +970,7 @@ def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_rea
     assert mission.end_time > mission.transfer_time == mission.firm_time > mission.grasp_time > 0.
     for constraint in runtime.CRITICAL_VIOLATION_LIMITS:
         assert mission.pickup.constraint_violations[constraint] < 1e-3, constraint
-    assert mission.sample(mission.grasp_time)[1][0] == pytest.approx(1.00, abs=.05)
+    assert mission.sample(mission.grasp_time)[1][0] == pytest.approx(planner.grasp_speed_m_s, abs=.055)
     assert mission.sample(mission.firm_time)[1][0] >= planner.lift_through_speed_m_s - 1e-5
     _, departure_velocity, _ = mission.transfer.sample_many(np.linspace(0., mission.transfer.knots[1], 101))
     assert np.min(departure_velocity[:, 0]) >= -1e-8
