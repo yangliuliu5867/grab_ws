@@ -271,10 +271,12 @@ class GraspPlannerNode:
         self._hover_seed = None
         self._hover_since = None
         was_active = self.mission_start_time is not None
-        hold_load = self.runtime.hold_load
+        reset_gripper = self.fsm_cmd == 4
+        hold_load = self.runtime.hold_load and not reset_gripper
         self.mission_start_time = None
         self.runtime.abort_mission()
-        self._publish_actuator(self.runtime.actuator.stop_command(self.measured_delta, hold_load=hold_load))
+        stop_delta = 0.0 if reset_gripper else self.measured_delta
+        self._publish_actuator(self.runtime.actuator.stop_command(stop_delta, hold_load=hold_load))
         self.loaded_pub.publish(Bool(data=hold_load))
         self.phase_pub.publish(String(data='idle'))
         if was_active:
@@ -496,7 +498,7 @@ class GraspPlannerNode:
                     rospy.logwarn('No valid prepared grasp plan (%s). Return to cmd 3 and wait for plan_ready.', error)
                     return
                 moving_target_fallback = True
-            if prev_cmd in (3, 5, 6):
+            if new_cmd == 4 or prev_cmd in (3, 5, 6):
                 self._stop_mission_locked(f'fsm_cmd_{prev_cmd}_to_{new_cmd}')
             if not (self.armed and self.offboard):
                 return

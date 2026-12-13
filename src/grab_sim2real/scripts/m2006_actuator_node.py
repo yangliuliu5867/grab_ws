@@ -595,7 +595,9 @@ class M2006ActuatorNode:
             delta_dot = 0.0
 
         # A planner-authorized HOLD also protects a payload during mocap verification.
-        hold_on_timeout = phase_cmd == 'HOLD' or self.detector.state == M2006GraspDetector.STATE_CONFIRMED
+        hold_on_timeout = phase_cmd == 'HOLD' or (
+            phase_cmd != 'STOP' and self.detector.state == M2006GraspDetector.STATE_CONFIRMED
+        )
         effective_phase = phase_cmd if cmd_fresh else ('HOLD' if hold_on_timeout else 'STOP')
         snap = self.detector.update(
             stamp_s=now_mono,
@@ -668,11 +670,10 @@ class M2006ActuatorNode:
                     else:
                         current = direction * max(0.0, current * direction)
                 current_out = int(round(current))
-        elif ready and effective_phase == 'STOP' and self.active_zero_hold and not snap.empty_limit:
-            # Active zero-position hold while idle: prevents tensegrity shell & gearbox friction drift!
-            # At 0 deg natural equilibrium, holding current is near 0.00~0.08 A (zero heating).
+        elif ready and effective_phase == 'STOP' and self.active_zero_hold:
+            # STOP clears the grasp detector and returns to the calibrated zero with bounded current.
             pos_rad = self.mapper.counts_to_output_rad(net_counts)
-            rpm_cmd = max(-100.0, min(100.0, self.pos_pid.update(0.0 - pos_rad, dt)))
+            rpm_cmd = max(-100.0, min(100.0, self.pos_pid.update(-pos_rad, dt)))
             current_out = int(round(self.speed_pid.update(
                 rpm_cmd - output_rpm, dt, output_limit=1600,
             )))

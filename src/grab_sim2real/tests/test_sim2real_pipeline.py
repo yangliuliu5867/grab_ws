@@ -349,7 +349,13 @@ def test_planner_node_aligns_symmetric_target_yaw(symmetric, start_xy, start_yaw
 @pytest.fixture
 def mocap_homing_actuator():
     tree = ast.parse((PKG_ROOT / 'scripts' / 'm2006_actuator_node.py').read_text())
-    definitions = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    definitions = [
+        node for node in tree.body if isinstance(node, ast.ClassDef) or (
+            isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == 'PHASE_CODE_TO_STR' for target in node.targets
+            )
+        )
+    ]
     clock = SimpleNamespace(now=10.0)
     extended_state = SimpleNamespace(LANDED_STATE_IN_AIR=2, LANDED_STATE_ON_GROUND=1)
     rospy = SimpleNamespace(loginfo=lambda *args: None, logerr=lambda *args: None,
@@ -422,6 +428,32 @@ def test_nokov_actuator_uses_phase_current_limit(nokov_actuator, phase, limit_ke
     node.motor_speed_rpm = -100 * node.mapper.cfg.gear_ratio
     node._control_tick(None)
     assert currents[-1] == getattr(node.detector.cfg, limit_key)
+
+
+@pytest.mark.parametrize('from_empty_limit', [False, True])
+@pytest.mark.parametrize('direction', [1, -1])
+def test_nokov_actuator_stop_returns_to_zero_after_grip(nokov_actuator, from_empty_limit, direction):
+    node, clock, currents, states = nokov_actuator
+    node.mapper = SpoolMapper(replace(node.mapper.cfg, direction=direction))
+    node.mapper.unwrapper.set_zero_here(0)
+    node.detector = M2006GraspDetector(node.detector.cfg, direction=direction)
+    node.active_zero_hold = True
+    position = .1768 if from_empty_limit else .10
+    node.net_counts = node.mapper.delta_to_net_counts(position)
+    node.cmd_phase = 'CLOSE' if from_empty_limit else 'HOLD'
+    node.detector.state = (M2006GraspDetector.STATE_EMPTY_LIMIT if from_empty_limit
+                           else M2006GraspDetector.STATE_CONFIRMED)
+    node._control_tick(None)
+    assert currents[-1] == (0 if from_empty_limit else direction * node.detector.cfg.hold_current_raw)
+    assert states[-1][3:5] == ([0., 1.] if from_empty_limit else [1., 0.])
+
+    node._cmd_cb(SimpleNamespace(data=[0., 0., .20, 0., 0., 0.]))
+    clock.now += node.cmd_timeout_s + .01
+    node.last_feedback_mono = clock.now
+    node._control_tick(None)
+    assert node.detector.state == M2006GraspDetector.STATE_IDLE
+    assert states[-1][3:5] == [0., 0.]
+    assert -1600 <= direction * currents[-1] < 0
 
 
 @pytest.mark.parametrize('direction', [1, -1])
@@ -787,6 +819,33 @@ def live_hover_planner():
 
     return SimpleNamespace(node=node, now=now, queued=queued, phases=phases, warnings=warnings,
                            seeds=seeds, seed=seed, candidate=candidate, solve_queued=solve_queued)
+
+
+@pytest.mark.parametrize(('previous_cmd', 'landing_cmd'), [(5, 4), (0, 4), (5, 3)])
+def test_planner_cmd4_stops_with_zero_target(live_hover_planner, previous_cmd, landing_cmd):
+    node = live_hover_planner.node
+    node.fsm_cmd = previous_cmd
+    node.mission_start_time = live_hover_planner.now if previous_cmd == 5 else None
+    node.measured_delta = .12
+    node.runtime = PlannerRuntime()
+    node.runtime.confirmed_latch = True
+    node.runtime.mocap_lift_started_s = 1.0
+    actuator_commands, loaded = [], []
+    node._publish_actuator = actuator_commands.append
+    node.loaded_pub = SimpleNamespace(publish=loaded.append)
+
+    node._fsm_cb(SimpleNamespace(data=landing_cmd))
+
+    assert node.mission_start_time is None
+    assert not node.runtime.hold_load
+    assert len(actuator_commands) == 1
+    command = actuator_commands[0]
+    if landing_cmd == 4:
+        assert command.phase_cmd == 'STOP' and command.delta_target_m == 0.
+        assert loaded == [False]
+    else:
+        assert command.phase_cmd == 'HOLD' and command.delta_target_m == .12
+        assert loaded == [True]
 
 
 def test_live_hover_activates_prepared_plan_without_another_solve(live_hover_planner):
