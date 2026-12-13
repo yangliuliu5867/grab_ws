@@ -44,9 +44,9 @@ target_yaw_rad: 0.0
 symmetric_target_yaw: true
 delivery_goal_relative_to_target: true
 delivery_goal_use_world_z: true
-# Offset 1 m along world +X from the target, in the forward grasp direction.
+# Offset 1.5 m along world +X from the target, in the forward grasp direction.
 # The loaded floor is 25 mm above hover.
-delivery_goal_m: [1.0, 0.0, 1.425]
+delivery_goal_m: [1.5, 0.0, 1.425]
 grip_friction: 1.1
 grip_stiffness: 300.0
 preload_force_n: 12.0
@@ -73,7 +73,7 @@ actuator:
   max_open_rpm: 411.0                 # Keep OPEN near the previous 0.55 m/s ceiling
   origin_offset_body_m: [0.0, 0.0, 0.0]  # Both localizer and contact model use the yyx origin.
   command_mode: "velocity"
-  preclosure_lead_s: 0.08
+  preclosure_lead_s: 0.12
   entry_gap_margin_m: 0.030
   grip_compression_m: 0.008
   pos_kp: 200.0

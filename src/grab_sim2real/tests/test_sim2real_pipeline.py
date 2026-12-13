@@ -960,9 +960,10 @@ def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_rea
     assert planner.approach_speed_limit_m_s == 1.24
     assert planner.transfer_speed_limit_m_s == 1.00
     assert planner.lift_through_speed_m_s == .62
+    assert actuator.preclosure_lead_s == .12
 
     runtime = PlannerRuntime(planner, actuator)
-    start, center, goal = [0., 0., 1.40], [1.65, .12, 1.045], [2.65, .12, 1.425]
+    start, center, goal = [0., 0., 1.40], [1.65, .12, 1.045], [3.15, .12, 1.425]
     mission = runtime.plan(start, np.zeros(3), center, 0., goal,
                            initial_yaw=0., enforce_calibration=True)
 
@@ -978,6 +979,11 @@ def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_rea
     assert np.max(np.linalg.norm(transfer_velocity, axis=1)) <= planner.transfer_speed_limit_m_s + 1e-7
     np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1e-8)
 
+    _, before_lead = runtime.sample_step(mission.grasp_time - .13)
+    _, during_lead = runtime.sample_step(mission.grasp_time - .10)
+    assert before_lead.phase_cmd == 'OPEN'
+    assert during_lead.phase_cmd == 'CLOSE'
+
 
 def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(nokov_real_box_profile):
     profile, planner, actuator = nokov_real_box_profile
@@ -991,7 +997,7 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(no
     assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True
     assert profile['delivery_goal_use_world_z'] is True
-    np.testing.assert_allclose(profile['delivery_goal_m'], [1., 0., 1.425])
+    np.testing.assert_allclose(profile['delivery_goal_m'], [1.5, 0., 1.425])
     (target, yaw, goal), _ = _queue_planner_target(
         _start_state=lambda: (start, velocity, 0., 0., 0.),
         target_center=center, target_yaw=profile['target_yaw_rad'],
@@ -1000,7 +1006,7 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(no
         delivery_goal_relative_to_target=profile['delivery_goal_relative_to_target'],
         delivery_goal_use_world_z=profile['delivery_goal_use_world_z'],
     )
-    np.testing.assert_allclose(goal, [1.82, -.07, 1.425])
+    np.testing.assert_allclose(goal, [2.32, -.07, 1.425])
     hover_goal = goal.copy()
     hover_goal[2] = start[2]
     with pytest.raises(ValueError, match='Delivery goal lies outside the loaded flight envelope'):
@@ -1082,14 +1088,17 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(no
 
 
 def test_nokov_plan_keeps_forward_speed_at_lift_handoff_from_bag_start(nokov_real_box_profile):
-    _, planner, actuator = nokov_real_box_profile
+    profile, planner, actuator = nokov_real_box_profile
     runtime = PlannerRuntime(planner, actuator)
     # Nokov odometry and box pose at mission activation in the 191428 bag.
+    center = np.array([1.65830, .11972, 1.04269])
+    goal = np.array(profile['delivery_goal_m'])
+    goal[:2] += center[:2]
     yaw = .028183
     axis = np.array([math.cos(yaw), math.sin(yaw), 0.])
     mission = runtime.plan(
         [.20006, .04747, 1.36789], [.01069, -.00550, -.00664],
-        [1.65830, .11972, 1.04269], yaw, [.65830, .11972, 1.425],
+        center, yaw, goal,
         initial_yaw=.014553, enforce_calibration=True,
     )
     assert mission.loaded_mode == 'joint'
@@ -1115,6 +1124,7 @@ def test_nokov_230520_bag_certifies_nonreversing_loaded_departure(nokov_real_box
         delivery_goal_relative_to_target=profile['delivery_goal_relative_to_target'],
         delivery_goal_use_world_z=profile['delivery_goal_use_world_z'],
     )
+    np.testing.assert_allclose(goal, [2.689, -.114, 1.425])
     runtime = PlannerRuntime(planner, actuator)
     mission = runtime.plan(start, velocity, center, yaw, goal,
                            initial_yaw=initial_yaw, enforce_calibration=True)
