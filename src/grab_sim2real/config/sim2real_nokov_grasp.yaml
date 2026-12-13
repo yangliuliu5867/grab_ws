@@ -124,9 +124,8 @@ mocap:
 
 # Use NMPC without the 500 g CTBR PPO checkpoint for the 200 g box.
 enable_residual: false
-# Replay of nokov_real_grasp_20261212_231237.bag linked the +2 degree trim
-# to insufficient lateral correction for the +8–10 cm Y tracking error.
-nmpc_model_roll_trim_deg: 0.0
+# Five zero-trim flights showed about -3 cm of Y bias in hover and approach.
+nmpc_model_roll_trim_deg: -0.8
 nmpc_Qposy: 100.0
 nmpc_Qquatz: 12.0
 control_dt_s: 0.02
