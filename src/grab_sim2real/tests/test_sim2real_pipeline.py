@@ -469,11 +469,11 @@ def test_nokov_close_seeks_to_empty_stroke_and_cuts_current(nokov_actuator):
     node, clock, currents, states = nokov_actuator
     node.cmd_phase = 'CLOSE'
     node.cmd_delta_m = .1012
-    node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(.20) * node.mapper.cfg.gear_ratio
+    node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(.04) * node.mapper.cfg.gear_ratio
     for delta in (.102, .120, .140, .164):
         node.net_counts = node.mapper.delta_to_net_counts(delta)
         node._control_tick(None)
-        assert currents[-1] > 0
+        assert 0 < currents[-1] <= node.detector.cfg.hold_current_raw
         assert states[-1][3:5] == [0., 0.]
         clock.now += .03
 
@@ -482,6 +482,34 @@ def test_nokov_close_seeks_to_empty_stroke_and_cuts_current(nokov_actuator):
     node._control_tick(None)
     assert currents[-1] == 0
     assert states[-1][3:5] == [0., 1.]
+
+
+@pytest.mark.parametrize('direction', [1, -1])
+def test_nokov_close_soft_seek_overrides_fast_feedforward_at_target(nokov_actuator, direction):
+    node, clock, currents, states = nokov_actuator
+    node.mapper = SpoolMapper(replace(node.mapper.cfg, direction=direction))
+    node.mapper.unwrapper.set_zero_here(0)
+    node.detector = M2006GraspDetector(node.detector.cfg, direction=direction)
+    node.cmd_phase = 'CLOSE'
+    node.cmd_delta_m, node.cmd_delta_dot_m_s = .1012, .41
+    node.net_counts = node.mapper.delta_to_net_counts(.100)
+    for rate in (.12, .16, .06):
+        node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(rate) * node.mapper.cfg.gear_ratio
+        node._control_tick(None)
+        assert currents[-1] == 0
+        clock.now += .01
+    node.motor_speed_rpm = 0
+    node._control_tick(None)
+    assert direction * currents[-1] == node.detector.cfg.hold_current_raw
+    assert states[-1][3:5] == [0., 0.]
+
+    # The actuator also holds on a stale planner HOLD command without current confirmation.
+    node.cmd_phase = 'HOLD'
+    clock.now += node.cmd_timeout_s + .01
+    node.last_feedback_mono = clock.now
+    node._control_tick(None)
+    assert direction * currents[-1] == node.detector.cfg.hold_current_raw
+    assert states[-1][3] == 0.
 
 
 def test_in_air_auto_home_waits_for_feedback_and_allows_manual_retry(mocap_homing_actuator):
@@ -744,7 +772,7 @@ def live_hover_planner():
         vel=np.zeros(3), yaw=0., measured_delta=0., measured_delta_dot=0.,
         pose_rx_time=now, vel_rx_time=now, target_rx_time=now, state_timeout_s=.25, target_timeout_s=.35,
         runtime=SimpleNamespace(
-            cfg=None, confirmed_latch=False, abort_mission=lambda: None, actuator=SimpleNamespace(
+            cfg=None, hold_load=False, abort_mission=lambda: None, actuator=SimpleNamespace(
                 config=SimpleNamespace(allow_uncalibrated_dry_run=True), stop_command=lambda *args, **kwargs: None)),
         phase_pub=SimpleNamespace(publish=phases.append), loaded_pub=SimpleNamespace(publish=lambda _: None),
         _publish_actuator=lambda _: None,
@@ -863,7 +891,8 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
                                if field.name in profile})
     actuator = ActuatorConfig(**{field.name: profile['actuator'][field.name] for field in fields(ActuatorConfig)
                                  if field.name in profile['actuator']})
-    runtime = PlannerRuntime(planner, actuator)
+    assert planner.grasp_confirm_mode == 'mocap_carry'
+    runtime = PlannerRuntime(replace(planner, grasp_confirm_mode='current'), actuator)
     center = np.array([.82, -.07, 1.005])
     start = np.array([-.35, 0., 1.4])
     velocity = np.zeros(3)
@@ -1002,12 +1031,107 @@ def test_velocity_pregrasp_brakes_before_limit_and_corrects_overshoot():
     assert closing.delta_dot_m_s > 0.
 
 
+@pytest.fixture
+def mocap_carry_mission():
+    runtime = PlannerRuntime(
+        PlannerConfig(grasp_confirm_mode='mocap_carry', mocap_close_hold_s=.30),
+        ActuatorConfig(calibrated=True, delta_max_m=.1768, empty_close_delta_m=.1768,
+                       v_max_m_s=.22, spool_radius_m=.012),
+    )
+    box = np.array([1.5, 0., .45])
+    mission = runtime.plan([0., 0., 1.], [0., 0., 0.], box, 0., [2.6, 0., 1.])
+    vehicle = box - runtime.actuator.kinematics.tip_center_body(mission.open_delta)
+    held = box + [0., 0., .06]
+
+    def step(t, target, **kwargs):
+        return runtime.step_closed_loop(
+            elapsed_s=t, pos_world=vehicle, vel_world=[.4, 0., 0.], quat_xyzw=[0., 0., 0., 1.],
+            measured_delta_m=kwargs.pop('measured_delta_m', mission.open_delta),
+            box_pos_world=target, **kwargs,
+        )
+
+    return SimpleNamespace(runtime=runtime, mission=mission, box=box, held=held, step=step, vehicle=vehicle)
+
+
+def _start_mocap_carry_lift(case):
+    rt, mission, step = case.runtime, case.mission, case.step
+    cmd, _, act = step(mission.grasp_time, case.box, grasp_confirmed=True)
+    assert cmd['phase'] == 'closing' and act.phase_cmd == 'CLOSE'
+    assert not cmd['loaded']
+    cmd, _, act = step(mission.firm_time + .01, case.box, grasp_confirmed=True)
+    assert cmd['phase'] == 'contact_confirm' and act.phase_cmd == 'CLOSE'
+    firm_delta = mission.sample_winch(mission.firm_time)[0] - .003
+    reached_t = mission.firm_time + .02
+    step(reached_t, case.box, measured_delta_m=firm_delta)
+    lift_t = reached_t + rt.cfg.mocap_close_hold_s + .01
+    cmd, _, act = step(lift_t - .02, case.box, measured_delta_m=firm_delta, grasp_confirmed=True)
+    assert cmd['phase'] in ('closing', 'contact_confirm') and act.phase_cmd == 'CLOSE'
+    cmd, _, act = step(lift_t, case.box, measured_delta_m=firm_delta, grasp_confirmed=False)
+    assert cmd['phase'] == 'lift' and act.phase_cmd == 'HOLD'
+    assert not cmd['loaded']
+    return lift_t
+
+
+def test_mocap_carry_confirms_lift_and_completes_delivery(mocap_carry_mission):
+    case = mocap_carry_mission
+    rt, mission, step = case.runtime, case.mission, case.step
+    grace_end = _start_mocap_carry_lift(case) + rt.cfg.mocap_lift_grace_s
+    cmd, horizon, act = step(grace_end - .01, case.held)
+    assert not cmd['loaded'] and act.phase_cmd == 'HOLD'
+    np.testing.assert_array_equal(horizon[-1, 3:9], np.zeros(6))
+    cmd, _, act = step(grace_end + .01, case.held, actuator_load_lost=True)
+    assert cmd['loaded'] and act.phase_cmd == 'HOLD'
+    transfer_t = max(grace_end + .02, mission.transfer_time - rt.time_shift_s + .01)
+    cmd, _, act = step(transfer_t, case.held)
+    assert cmd['phase'] == 'transfer' and act.phase_cmd == 'HOLD'
+    cmd, _, act = step(mission.end_time - rt.time_shift_s + .01, case.held)
+    assert cmd['phase'] == 'delivery_hold' and cmd['finished'] and act.phase_cmd == 'HOLD'
+
+
+@pytest.mark.parametrize('failure', ['never_rose', 'dropped', 'detached', 'stale'])
+def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure):
+    case = mocap_carry_mission
+    rt, step = case.runtime, case.step
+    check_t = _start_mocap_carry_lift(case) + rt.cfg.mocap_lift_grace_s + .01
+    if failure != 'never_rose':
+        cmd, _, _ = step(check_t, case.held)
+        assert cmd['loaded']
+        # A single dropout followed by fresh valid motion clears the debounce.
+        step(check_t + .02, None)
+        cmd, _, _ = step(check_t + .04, case.held)
+        assert cmd['loaded']
+        check_t += .06
+    bad_box = {'never_rose': case.box, 'dropped': case.box,
+               'detached': case.held + [.25, 0., 0.], 'stale': None}[failure]
+    cmd, _, act = step(check_t, bad_box)
+    assert cmd['phase'] != 'failed' and act.phase_cmd == 'HOLD'
+    cmd, horizon, act = step(check_t + rt.cfg.mocap_loss_debounce_s + .01, bad_box)
+    assert cmd['phase'] == 'failed' and cmd['fail_reason'] == 'load_lost_in_flight'
+    assert not cmd['loaded'] and act.phase_cmd == 'HOLD'
+    np.testing.assert_allclose(horizon[:, :3], np.broadcast_to(case.vehicle, (HORIZON_POINTS, 3)))
+    np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
+
+
+@pytest.mark.parametrize('after_lift', [False, True])
+def test_mocap_carry_rejects_empty_stroke(mocap_carry_mission, after_lift):
+    case = mocap_carry_mission
+    if after_lift:
+        elapsed = _start_mocap_carry_lift(case) + .01
+    else:
+        elapsed = case.mission.grasp_time + .02
+        case.step(case.mission.grasp_time, case.box)
+    cmd, _, act = case.step(elapsed, case.box, measured_delta_m=.1768, actuator_empty_limit=not after_lift)
+    assert cmd['phase'] == 'failed' and cmd['fail_reason'] == 'empty_stroke_limit_missed_object'
+    assert not cmd['loaded'] and act.phase_cmd == 'STOP'
+
+
 def test_closed_loop_grasp_state_machine_confirmation_miss_and_drop():
     p_cfg = PlannerConfig(
         vehicle_mass_kg=1.875,
         payload_mass_kg=0.30,
         grasp_speed_m_s=0.40,
         require_grasp_confirmation=True,
+        grasp_confirm_mode='current',
         miss_window_timeout_s=0.40,
         closure_timeout_s=0.50,
     )
@@ -1228,6 +1352,7 @@ def test_ctbr_residual_zero_torch_passthrough():
 def test_ctbr_residual_active_policy_bounds():
     pytest.importorskip('torch')
     ckpt = PKG_ROOT / 'config' / 'fixed_full_ctbr_ppo_vehicle1875_500g_v1_step16384.pt'
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
     common = dict(
         pos=[0.5, 0.0, 1.0],
         vel=[0.4, 0.0, 0.0],
@@ -1237,7 +1362,10 @@ def test_ctbr_residual_active_policy_bounds():
                    np.zeros(3), 0.0, 0.0),
         loaded=True,
     )
-    rt_on = ResidualBridgeRuntime(ResidualBridgeConfig(checkpoint_path=str(ckpt), enabled=True))
+    rt_on = ResidualBridgeRuntime(ResidualBridgeConfig(
+        checkpoint_path=str(ckpt), enabled=profile['enable_residual'],
+        **{field.name: profile[field.name] for field in fields(ResidualBridgeConfig) if field.name in profile},
+    ))
     th, rates, active = rt_on.step(
         baseline_throttle=0.47, baseline_rates=[0.1, -0.1, 0.05],
         armed=True, offboard=True, fsm_cmd=2, obs_age_s=0.01, **common,
@@ -1267,7 +1395,7 @@ def test_ros1_configs_launch_and_python38_compatibility():
     assert len(cfg['actuator']['current_grasp']['empty_baseline_deg_knots']) == 5
     for name in ('sim2real_grasp', 'sim2real_nokov_grasp', 'sim2real_nokov_empty_grasp'):
         profile = yaml.safe_load((PKG_ROOT / 'config' / f'{name}.yaml').read_text())
-        assert profile['enable_residual'] is (name == 'sim2real_grasp')
+        assert profile['enable_residual'] is (name != 'sim2real_nokov_empty_grasp')
 
     launches = {path: ET.parse(path).getroot() for path in SRC_ROOT.rglob('*.launch')}
     assert all(root.tag == 'launch' for root in launches.values())
@@ -1347,6 +1475,9 @@ def test_roslaunch_pose_source_routing(monkeypatch):
     nokov_grasp_profile = PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml'
     nodes, params = load(SIM2REAL_LAUNCH, f'config_file:={nokov_grasp_profile}')
     assert params['/grasp_planner_node/symmetric_target_yaw'] is True
+    assert params['/grasp_planner_node/grasp_confirm_mode'] == 'mocap_carry'
+    assert params['/ctbr_residual_node/enable_residual'] is True
+    assert '/ctbr_residual_node/enable_residual_override' not in params
     assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 0.0
     assert '/mocap_target_bridge/mocap_target_topic' not in params
     assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/box/pose'

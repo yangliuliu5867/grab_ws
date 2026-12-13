@@ -107,8 +107,24 @@ class PlannerConfig:
     preload_force_n: float = 12.0
     flight_radius_m: float = 3.5
     require_grasp_confirmation: bool = True
+    grasp_confirm_mode: str = 'current'
+    mocap_close_hold_s: float = 0.15
+    mocap_firm_delta_tolerance_m: float = 0.008
+    mocap_lift_grace_s: float = 0.55
+    mocap_min_rise_m: float = 0.04
+    mocap_max_horizontal_distance_m: float = 0.18
+    mocap_loss_debounce_s: float = 0.12
     miss_window_timeout_s: float = 0.45
     closure_timeout_s: float = 0.65
+
+    def __post_init__(self):
+        if self.grasp_confirm_mode not in ('current', 'mocap_carry'):
+            raise ValueError('grasp_confirm_mode must be current or mocap_carry')
+        limits = (self.mocap_close_hold_s, self.mocap_firm_delta_tolerance_m,
+                  self.mocap_lift_grace_s, self.mocap_min_rise_m,
+                  self.mocap_max_horizontal_distance_m, self.mocap_loss_debounce_s)
+        if any(not (math.isfinite(value) and value > 0.) for value in limits):
+            raise ValueError('Mocap carry thresholds must be finite and positive')
 
 
 class PlannerRuntime:
@@ -122,6 +138,7 @@ class PlannerRuntime:
         'maximum_thrust_m_s2',
         'approach_speed_m_s',
     )
+    LIFT_BRIDGE_DURATION_S = 0.65
 
     def __init__(self, planner_cfg: PlannerConfig | None = None,
                  actuator_cfg: ActuatorConfig | None = None):
@@ -142,6 +159,32 @@ class PlannerRuntime:
         self.time_shift_s: float = 0.0
         self.capture_delay_s: float = 0.0
         self.confirmed_latch = False
+        self.mocap_clamp_since_s: float | None = None
+        self.mocap_lift_started_s: float | None = None
+        self.box_z0: float | None = None
+        self.mocap_loss_since_s: float | None = None
+
+    @property
+    def hold_load(self) -> bool:
+        return self.confirmed_latch or self.mocap_lift_started_s is not None
+
+    def _fail(self, reason, pos_w, yaw_now):
+        self.exec_phase = 'failed'
+        self.fail_reason = reason
+        self.fail_hold_pos = pos_w.copy()
+        self.fail_hold_yaw = yaw_now
+
+    def _mocap_carry_lost(self, t, box, pos_w):
+        if t - self.mocap_lift_started_s < self.cfg.mocap_lift_grace_s:
+            return False
+        carried = (box is not None and box[2] - self.box_z0 >= self.cfg.mocap_min_rise_m
+                   and np.linalg.norm(box[:2] - pos_w[:2]) <= self.cfg.mocap_max_horizontal_distance_m)
+        if carried:
+            self.confirmed_latch = True
+            self.mocap_loss_since_s = None
+        elif self.mocap_loss_since_s is None:
+            self.mocap_loss_since_s = t
+        return self.mocap_loss_since_s is not None and t - self.mocap_loss_since_s >= self.cfg.mocap_loss_debounce_s
 
     def abort_mission(self, hold_pos=None, hold_yaw: float = 0.0, reason: str = 'aborted'):
         self.mission = None
@@ -275,7 +318,7 @@ class PlannerRuntime:
             v0 = np.asarray(vel_now, dtype=float)
             a0 = np.zeros(3, dtype=float)
 
-        bridge_duration = 0.65
+        bridge_duration = self.LIFT_BRIDGE_DURATION_S
         join_t = min(self.mission.end_time, max(self.mission.firm_time, capture_t) + bridge_duration)
         p1, v1, a1, _, _ = self.mission.execution_sample(join_t, lift_allowed=True)
         if join_t <= self.mission.firm_time + 1e-3 or np.linalg.norm(p1 - p0) < 1e-4:
@@ -300,7 +343,11 @@ class PlannerRuntime:
             return hold_p.copy(), np.zeros(3, dtype=float), np.zeros(3, dtype=float), float(self.fail_hold_yaw), 0.0
 
         t_q = max(0.0, float(query_elapsed_s))
-        if lift_allowed and self.lift_bridge is not None:
+        waiting_for_box = lift_allowed and self.mocap_lift_started_s is not None and not self.confirmed_latch
+        lift_preview_end = self.mocap_lift_started_s + self.LIFT_BRIDGE_DURATION_S if waiting_for_box else np.inf
+        hold_after_lift = t_q >= lift_preview_end
+        t_q = min(t_q, lift_preview_end)
+        if lift_allowed and self.lift_bridge is not None and not hold_after_lift:
             bridge_dt = float(self.lift_bridge.knots[-1])
             local_bt = t_q - self.lift_bridge_start_elapsed
             if 0.0 <= local_bt < bridge_dt:
@@ -310,6 +357,8 @@ class PlannerRuntime:
         mission_t = float(np.clip(t_q + (self.time_shift_s if lift_allowed else -self.capture_delay_s),
                                   0.0, self.mission.end_time))
         p, v, a, yaw, yd = self.mission.execution_sample(mission_t, lift_allowed=lift_allowed)
+        if hold_after_lift:
+            return np.asarray(p, dtype=float), np.zeros(3), np.zeros(3), float(yaw), 0.0
         return np.asarray(p, dtype=float), np.asarray(v, dtype=float), np.asarray(a, dtype=float), float(yaw), float(yd)
 
     def sample_horizon(self, elapsed_s: float, *, lift_allowed: bool,
@@ -338,6 +387,7 @@ class PlannerRuntime:
         quat_xyzw,
         gyro_body=(0.0, 0.0, 0.0),
         target_vel_world=(0.0, 0.0, 0.0),
+        box_pos_world=None,
         measured_delta_m: float | None = None,
         measured_delta_dot_m_s: float = 0.0,
         grasp_confirmed: bool = False,
@@ -354,12 +404,22 @@ class PlannerRuntime:
         rot_wb = quaternion_to_rotation_matrix(*quat_xyzw)
         yaw_now = float(np.arctan2(rot_wb[1, 0], rot_wb[0, 0]))
         t = max(0.0, float(elapsed_s))
+        mocap_carry = self.cfg.grasp_confirm_mode == 'mocap_carry'
+        box = None
+        if mocap_carry and box_pos_world is not None:
+            sample = np.asarray(box_pos_world, dtype=float)
+            if sample.shape == (3,) and np.isfinite(sample).all():
+                box = sample
+        if mocap_carry and self.exec_phase == 'approach' and self.box_z0 is None and box is not None:
+            self.box_z0 = float(box[2])
+        empty_delta = self.actuator.config.empty_close_delta_m
+        empty_limit = actuator_empty_limit or (
+            mocap_carry and measured_delta_m is not None and empty_delta is not None
+            and measured_delta_m >= empty_delta
+        )
 
         if actuator_fault and self.exec_phase != 'failed':
-            self.exec_phase = 'failed'
-            self.fail_reason = 'actuator_fault'
-            self.fail_hold_pos = pos_w.copy()
-            self.fail_hold_yaw = yaw_now
+            self._fail('actuator_fault', pos_w, yaw_now)
 
         closure_lead_s = 0.0
         if self.mission is not None and self.exec_phase != 'failed':
@@ -387,11 +447,8 @@ class PlannerRuntime:
 
             if self.exec_phase == 'approach':
                 if t > self.mission.grasp_time + self.cfg.miss_window_timeout_s:
-                    self.exec_phase = 'failed'
-                    self.fail_reason = 'missed_grasp_window'
-                    self.fail_hold_pos = pos_w.copy()
-                    self.fail_hold_yaw = yaw_now
-                elif time_gate and in_window:
+                    self._fail('missed_grasp_window', pos_w, yaw_now)
+                elif time_gate and in_window and (not mocap_carry or box is not None):
                     # Start a late pass at the contact knot without extending wall-clock deadlines.
                     self.capture_delay_s = max(0.0, t - self.mission.grasp_time)
                     self.exec_phase = 'closing'
@@ -404,25 +461,38 @@ class PlannerRuntime:
                 effective_confirmed = bool(grasp_confirmed) or (
                     not self.cfg.require_grasp_confirmation and firm_reached
                 )
-                if actuator_empty_limit or t > self.mission.firm_time + self.cfg.closure_timeout_s:
-                    self.exec_phase = 'failed'
-                    self.fail_reason = ('empty_stroke_limit_missed_object' if actuator_empty_limit
-                                        else 'grasp_confirmation_timeout')
-                    self.fail_hold_pos = pos_w.copy()
-                    self.fail_hold_yaw = yaw_now
+                if mocap_carry:
+                    firm_delta, _ = self.mission.sample_winch(self.mission.firm_time)
+                    near_firm_delta = (measured_delta_m is not None
+                                       and measured_delta_m >= firm_delta - self.cfg.mocap_firm_delta_tolerance_m)
+                    if not near_firm_delta:
+                        self.mocap_clamp_since_s = None
+                    elif self.mocap_clamp_since_s is None:
+                        self.mocap_clamp_since_s = t
+                    effective_confirmed = (firm_reached and box is not None and self.mocap_clamp_since_s is not None
+                                           and t - self.mocap_clamp_since_s >= self.cfg.mocap_close_hold_s)
+                if empty_limit:
+                    self._fail('empty_stroke_limit_missed_object', pos_w, yaw_now)
+                elif t > self.mission.firm_time + self.cfg.closure_timeout_s:
+                    self._fail('grasp_confirmation_timeout', pos_w, yaw_now)
                 elif effective_confirmed:
-                    self.confirmed_latch = True
+                    if mocap_carry:
+                        self.mocap_lift_started_s = t
+                    else:
+                        self.confirmed_latch = True
                     self._build_lift_bridge(t, pos_w, vel_w)
                     self.exec_phase = 'lift'
 
             elif self.exec_phase in ('lift', 'transfer', 'delivery_hold'):
-                if self.cfg.require_grasp_confirmation and actuator_load_lost:
+                if mocap_carry and empty_limit:
                     self.confirmed_latch = False
-                    self.exec_phase = 'failed'
-                    self.fail_reason = 'load_lost_in_flight'
-                    self.fail_hold_pos = pos_w.copy()
-                    self.fail_hold_yaw = yaw_now
-                else:
+                    self.mocap_lift_started_s = None
+                    self._fail('empty_stroke_limit_missed_object', pos_w, yaw_now)
+                elif (self._mocap_carry_lost(t, box, pos_w) if mocap_carry
+                      else self.cfg.require_grasp_confirmation and actuator_load_lost):
+                    self.confirmed_latch = False
+                    self._fail('load_lost_in_flight', pos_w, yaw_now)
+                elif not mocap_carry or self.confirmed_latch:
                     mission_t = t + self.time_shift_s
                     if mission_t >= self.mission.end_time:
                         self.exec_phase = 'delivery_hold'
@@ -436,7 +506,7 @@ class PlannerRuntime:
         row0 = horizon[0]
 
         if self.exec_phase == 'failed' or self.mission is None:
-            act_cmd = self.actuator.stop_command(measured_delta_m, hold_load=self.confirmed_latch)
+            act_cmd = self.actuator.stop_command(measured_delta_m, hold_load=self.hold_load)
             finished = False
         else:
             clamping = self.exec_phase in ('closing', 'contact_confirm', 'lift', 'transfer', 'delivery_hold')
@@ -446,7 +516,7 @@ class PlannerRuntime:
                 mission_t,
                 measured_delta_m,
                 clamping=clamping,
-                loaded=self.confirmed_latch,
+                loaded=self.hold_load,
                 extra_lead_s=closure_lead_s,
             )
             finished = (self.exec_phase == 'delivery_hold')

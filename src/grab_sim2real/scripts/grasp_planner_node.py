@@ -51,6 +51,13 @@ class GraspPlannerNode:
             preload_force_n=float(rospy.get_param('~preload_force_n', 12.0)),
             flight_radius_m=float(rospy.get_param('~flight_radius_m', 3.5)),
             require_grasp_confirmation=bool(rospy.get_param('~require_grasp_confirmation', True)),
+            grasp_confirm_mode=str(rospy.get_param('~grasp_confirm_mode', 'current')),
+            mocap_close_hold_s=float(rospy.get_param('~mocap_close_hold_s', 0.15)),
+            mocap_firm_delta_tolerance_m=float(rospy.get_param('~mocap_firm_delta_tolerance_m', 0.008)),
+            mocap_lift_grace_s=float(rospy.get_param('~mocap_lift_grace_s', 0.55)),
+            mocap_min_rise_m=float(rospy.get_param('~mocap_min_rise_m', 0.04)),
+            mocap_max_horizontal_distance_m=float(rospy.get_param('~mocap_max_horizontal_distance_m', 0.18)),
+            mocap_loss_debounce_s=float(rospy.get_param('~mocap_loss_debounce_s', 0.12)),
             miss_window_timeout_s=float(rospy.get_param('~miss_window_timeout_s', 0.45)),
             closure_timeout_s=float(rospy.get_param('~closure_timeout_s', 0.65)),
         )
@@ -81,6 +88,8 @@ class GraspPlannerNode:
         self.state_timeout_s = float(rospy.get_param('~state_timeout_s', 0.25))
         self.target_timeout_s = float(rospy.get_param('~target_timeout_s', 0.35))
         self.use_static_target_without_mocap = bool(rospy.get_param('~use_static_target_without_mocap', False))
+        if self.use_static_target_without_mocap and p_cfg.grasp_confirm_mode == 'mocap_carry':
+            raise ValueError('mocap_carry requires a live mocap target')
         self.prepare_in_hover = bool(rospy.get_param('~prepare_in_hover', True))
         self.static_target_xy_from_takeoff = self.use_static_target_without_mocap and bool(
             rospy.get_param('~static_target_xy_from_takeoff', False))
@@ -212,7 +221,7 @@ class GraspPlannerNode:
         with self._lock:
             self.target_center = np.array([p.x, p.y, p.z], dtype=float)
             self.target_yaw = _quat_to_yaw(q)
-            self.target_rx_time = rospy.Time.now()
+            self.target_rx_time = rospy.Time.now() if msg.header.stamp.is_zero() else msg.header.stamp
         rospy.loginfo_throttle(2.0, 'Mocap target pose: pos=%s yaw=%.3f rad',
                                np.round(self.target_center, 3).tolist(), self.target_yaw)
 
@@ -260,7 +269,7 @@ class GraspPlannerNode:
         self._hover_seed = None
         self._hover_since = None
         was_active = self.mission_start_time is not None
-        hold_load = self.runtime.confirmed_latch
+        hold_load = self.runtime.hold_load
         self.mission_start_time = None
         self.runtime.abort_mission()
         self._publish_actuator(self.runtime.actuator.stop_command(self.measured_delta, hold_load=hold_load))
@@ -275,9 +284,7 @@ class GraspPlannerNode:
             for stamp in (self.pose_rx_time, self.vel_rx_time)
         ):
             return 'vehicle pose/velocity missing or stale'
-        if not self.use_static_target_without_mocap and (
-            self.target_rx_time is None or (now - self.target_rx_time).to_sec() > self.target_timeout_s
-        ):
+        if not self.use_static_target_without_mocap and not self._target_pose_fresh(now):
             return 'target pose missing or stale'
         if self.static_target_xy_from_takeoff and self.takeoff_xy is None:
             return 'takeoff origin missing'
@@ -287,6 +294,10 @@ class GraspPlannerNode:
         ):
             return 'M2006 actuator not calibrated/homed/ready'
         return None
+
+    def _target_pose_fresh(self, now):
+        return (self.target_rx_time is not None
+                and abs((now - self.target_rx_time).to_sec()) <= self.target_timeout_s)
 
     def _start_state(self):
         return (self.pos.copy(), self.vel.copy(), self.yaw,
@@ -539,6 +550,7 @@ class GraspPlannerNode:
             quat = self.quat_xyzw.copy()
             gyro = self.gyro.copy()
             t_vel = self.target_vel.copy()
+            box = self.target_center if self._target_pose_fresh(now) else None
             m_delta = self.measured_delta
             m_delta_dot = self.measured_delta_dot
             confirmed = self.grasp_confirmed
@@ -554,6 +566,7 @@ class GraspPlannerNode:
                 quat_xyzw=quat,
                 gyro_body=gyro,
                 target_vel_world=t_vel,
+                box_pos_world=box,
                 measured_delta_m=m_delta,
                 measured_delta_dot_m_s=m_delta_dot,
                 grasp_confirmed=confirmed,

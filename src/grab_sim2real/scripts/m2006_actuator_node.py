@@ -79,6 +79,7 @@ class SimplePID:
 
 
 class M2006ActuatorNode:
+    CLOSE_SEEK_SPEED_M_S = 0.06
     DEFAULT_HOME_GAP_TOLERANCE_M = 0.01
     HOME_MOCAP_LOSS_GRACE_S = 0.5
     AUTO_HOME_RETRY_DELAY_S = 1.5
@@ -593,8 +594,9 @@ class M2006ActuatorNode:
             delta_m = 0.0
             delta_dot = 0.0
 
-        # If planner command timed out: hold grip if already confirmed, otherwise stop safely
-        effective_phase = phase_cmd if cmd_fresh else ('HOLD' if self.detector.state == M2006GraspDetector.STATE_CONFIRMED else 'STOP')
+        # A planner-authorized HOLD also protects a payload during mocap verification.
+        hold_on_timeout = phase_cmd == 'HOLD' or self.detector.state == M2006GraspDetector.STATE_CONFIRMED
+        effective_phase = phase_cmd if cmd_fresh else ('HOLD' if hold_on_timeout else 'STOP')
         snap = self.detector.update(
             stamp_s=now_mono,
             current_raw=cur_raw,
@@ -630,38 +632,41 @@ class M2006ActuatorNode:
                 # Keep the calibrated closing torque through debounce and the handoff to HOLD.
                 self.pos_pid.reset()
                 self.speed_pid.reset()
-                current_out = direction * min(current_limit, self.detector.cfg.hold_current_raw)
+                current_out = direction * self.detector.cfg.hold_current_raw
             else:
                 # In velocity-mode OPEN, the planner rate already includes
                 # position feedback and braking at the entry opening limit.
                 rpm_cmd = self.mapper.delta_dot_to_output_rpm(target_rate)
                 near_close_target = effective_phase == 'CLOSE' and delta_m >= safe_target_delta - .002
-                if effective_phase == 'CLOSE' or self.command_mode == 'position':
+                if near_close_target:
+                    # Replace the tracking loop near contact so planner feedforward cannot overdrive the grip.
+                    seek_rate = min(self.CLOSE_SEEK_SPEED_M_S, self.mapper.cfg.v_max_m_s)
+                    rpm_cmd = self.mapper.delta_dot_to_output_rpm(seek_rate)
+                    current_limit = min(current_limit, self.detector.cfg.hold_current_raw)
+                    self.pos_pid.reset()
+                elif effective_phase == 'CLOSE' or self.command_mode == 'position':
                     pos_rad = self.mapper.counts_to_output_rad(net_counts)
                     target_rad = self.mapper.delta_to_output_rad(safe_target_delta)
                     rpm_position = self.pos_pid.update(target_rad - pos_rad, dt)
                     rpm_cmd = rpm_cmd + rpm_position if effective_phase == 'CLOSE' else rpm_position
                 if effective_phase == 'CLOSE':
-                    # Keep seeking past the planned squeeze position until contact or the empty limit.
-                    min_close_rpm = 0.0
-                    if near_close_target:
-                        max_rate = self.mapper.cfg.v_max_m_s
-                        seek_rate = min(max_rate, max(.40 * max_rate,
-                                                     2.0 * self.detector.cfg.stall_speed_thresh_m_s))
-                        min_close_rpm = self.mapper.delta_dot_to_output_rpm(seek_rate) * direction
-                    rpm_cmd = direction * max(min_close_rpm, rpm_cmd * direction)
+                    rpm_cmd = direction * max(0.0, rpm_cmd * direction)
                 rpm_limit = self.max_open_rpm if effective_phase == 'OPEN' else self.max_output_rpm
                 rpm_cmd = max(-rpm_limit, min(rpm_limit, rpm_cmd))
                 closing_rpm = rpm_cmd * direction
                 if (delta_m >= max_delta and closing_rpm > 0.0) or (delta_m <= 0.0 and closing_rpm < 0.0):
                     rpm_cmd = 0.0
                     self.speed_pid.reset()
-                current = self.speed_pid.update(rpm_cmd - output_rpm, dt, output_limit=current_limit)
+                rpm_error = rpm_cmd - output_rpm
+                current = self.speed_pid.update(rpm_error, dt, output_limit=current_limit)
                 if effective_phase == 'CLOSE':
-                    min_current = 0
-                    if near_close_target and delta_dot <= self.detector.cfg.stall_speed_thresh_m_s:
-                        min_current = min(current_limit, self.detector.cfg.hold_current_raw)
-                    current = direction * max(min_current, current * direction)
+                    if near_close_target and rpm_error * direction <= 0.0:
+                        current = 0.0
+                        self.speed_pid.reset()
+                    elif near_close_target and delta_dot <= .005:
+                        current = direction * current_limit
+                    else:
+                        current = direction * max(0.0, current * direction)
                 current_out = int(round(current))
         elif ready and effective_phase == 'STOP' and self.active_zero_hold and not snap.empty_limit:
             # Active zero-position hold while idle: prevents tensegrity shell & gearbox friction drift!

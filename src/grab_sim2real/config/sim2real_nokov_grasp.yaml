@@ -20,9 +20,17 @@ lift_through_speed_m_s: 0.25
 loaded_departure_forward_m: 0.35
 yaw_rate_limit_rad_s: 1.20
 require_grasp_confirmation: true
+grasp_confirm_mode: "mocap_carry"  # Set to "current" to use M2006 current confirmation.
+mocap_close_hold_s: 0.15
+mocap_firm_delta_tolerance_m: 0.008
+mocap_lift_grace_s: 0.55
+mocap_min_rise_m: 0.04
+mocap_max_horizontal_distance_m: 0.18
+mocap_loss_debounce_s: 0.12
 # Wall-clock deadlines still apply when a late window entry delays the pickup reference.
 miss_window_timeout_s: 0.45
-closure_timeout_s: 0.65
+# Allow the soft 0.06 m/s seek to reach empty stroke in current mode.
+closure_timeout_s: 2.30
 
 # Target geometry & defaults
 use_static_target_without_mocap: false
@@ -112,8 +120,8 @@ mocap:
   reacquire_after_rejects: 5
   timeout_s: 0.25
 
-# Start with NMPC alone (pure NMPC without CTBR PPO residual).
-enable_residual: false
+# Apply the CTBR PPO residual through the gated NMPC attitude bridge.
+enable_residual: true
 # Replay of nokov_real_grasp_20261212_231237.bag linked the +2 degree trim
 # to insufficient lateral correction for the +8–10 cm Y tracking error.
 nmpc_model_roll_trim_deg: 0.0
