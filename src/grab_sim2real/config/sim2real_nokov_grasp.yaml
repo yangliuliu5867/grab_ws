@@ -39,6 +39,7 @@ use_static_target_without_mocap: false
 prepare_in_hover: true
 table_height_m: 0.96
 box_half_size_m: [0.075, 0.045, 0.045]
+tip_depth_m: 0.020
 target_center_m: [1.5, 0.0, 1.005]
 target_yaw_rad: 0.0
 symmetric_target_yaw: true

@@ -33,9 +33,10 @@ from grab_sim2real.ros_bridge_core import (
     PlannerRuntime,
     ResidualBridgeConfig,
     ResidualBridgeRuntime,
+    check_dynamic_grasp_window,
     target_pose_mismatch,
 )
-from grab_sim2real.se3_envelope import curve_separation
+from grab_sim2real.se3_envelope import curve_separation, flat_rotation
 from grab_sim2real.thrust_residual import THRUST_LIMIT
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
@@ -1024,7 +1025,7 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(no
     side = np.array([-axis[1], axis[0], 0.])
     quat = [0., 0., math.sin(yaw / 2.), math.cos(yaw / 2.)]
     tip = runtime.actuator.kinematics.tip_center_body(mission.open_delta)
-    body_at_target = target - tip[0] * axis - tip[1] * side - [0., 0., tip[2]]
+    body_at_target = mission.contact_center - tip[0] * axis - tip[1] * side - [0., 0., tip[2]]
     late_time = mission.grasp_time + .42
     assert late_time > mission.firm_time
 
@@ -1142,6 +1143,48 @@ def test_nokov_230520_bag_certifies_nonreversing_loaded_departure(nokov_real_box
     _, departure_velocity, _ = mission.transfer.sample_many(np.linspace(0., departure_time, 101))
     assert np.min(departure_velocity @ axis) >= -1e-8
     np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1e-8)
+
+
+def test_nokov_tip_depth_lowers_contact_and_centers_window(nokov_real_box_profile):
+    _, planner, actuator = nokov_real_box_profile
+    assert PlannerConfig().tip_depth_m == 0.
+    assert planner.tip_depth_m == .020
+    # MAVROS and target poses at mission activation in the 234413 bag.
+    start = [-.61154926, -.09734995, 1.40315855]
+    velocity = [-.01091821, .00477981, .00860157]
+    center = np.array([1.18833193, -.11344861, 1.03017363])
+    goal = [2.68833193, -.11344861, 1.425]
+    yaw = 3.02985424 - math.pi
+
+    contact = []
+    for depth in (0., planner.tip_depth_m):
+        runtime = PlannerRuntime(replace(planner, tip_depth_m=depth), actuator)
+        mission = runtime.plan(start, velocity, center, yaw, goal,
+                               initial_yaw=.01230901, enforce_calibration=True)
+        assert mission.loaded_mode == 'joint'
+        np.testing.assert_allclose(mission.grasp_center, center)
+        np.testing.assert_allclose(mission.contact_center, center - [0., 0., depth])
+        position, speed, acceleration, heading, _ = mission.sample(mission.grasp_time)
+        rotation = flat_rotation(acceleration, heading)
+        delta, _ = mission.sample_winch(mission.grasp_time)
+        kinematics = runtime.actuator.kinematics
+        tip = position + rotation @ kinematics.tip_center_body(delta)
+        contact.append((position[2], tip[2]))
+
+    assert np.subtract(contact[0], contact[1]) == pytest.approx([.020, .020], abs=.003)
+    accepted, local_position, _ = check_dynamic_grasp_window(
+        mission, position, speed, rotation, delta, kinematics, contact_speed_m_s=planner.grasp_speed_m_s,
+    )
+    assert accepted
+    assert abs(local_position[2]) < .012
+    centered_position = position - [0., 0., local_position[2]]
+    for height, expected in ((-.049, False), (-.047, True), (.047, True), (.049, False)):
+        accepted, local_position, _ = check_dynamic_grasp_window(
+            mission, centered_position + [0., 0., height], speed, rotation, delta, kinematics,
+            contact_speed_m_s=planner.grasp_speed_m_s,
+        )
+        assert accepted is expected
+        assert local_position[2] == pytest.approx(height)
 
 
 @pytest.mark.parametrize('mode', ['velocity', 'position'])
@@ -1660,6 +1703,7 @@ def test_roslaunch_pose_source_routing(monkeypatch):
     nodes, params = load(SIM2REAL_LAUNCH, f'config_file:={nokov_grasp_profile}')
     assert params['/grasp_planner_node/symmetric_target_yaw'] is True
     assert params['/grasp_planner_node/grasp_confirm_mode'] == 'mocap_carry'
+    assert params['/grasp_planner_node/tip_depth_m'] == .020
     assert params['/grasp_planner_node/mocap_carry_vertical_m'] == .38
     assert params['/grasp_planner_node/mocap_loss_vertical_m'] == .40
     assert params['/ctbr_residual_node/enable_residual'] is False

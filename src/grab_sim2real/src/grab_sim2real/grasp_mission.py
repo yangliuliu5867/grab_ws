@@ -59,6 +59,10 @@ class GraspMission:
         return self.pickup.grasp_center
 
     @property
+    def contact_center(self):
+        return self.pickup.contact_center
+
+    @property
     def yaw_duration(self):
         return self.offset+self.pickup.yaw_duration
 
@@ -129,7 +133,8 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
                         transfer_speed_limit=.90, transfer_acceleration_limit=1.2,
                         retime_transfer=False, approach_speed_limit=2., grip_friction=None,
                         grip_force_limit=50., grip_stiffness=None, lift_through_speed=0.,
-                        flight_radius=3., loaded_departure_forward=0., coupled_pickup=True, **pickup_options):
+                        flight_radius=3., loaded_departure_forward=0., coupled_pickup=True, tip_depth=0.,
+                        **pickup_options):
     started = perf_counter()
     if not np.isfinite(loaded_departure_forward) or loaded_departure_forward < 0.:
         raise ValueError('Loaded departure distance must be finite and nonnegative')
@@ -201,7 +206,8 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
             options.setdefault('obstacles', obstacles)
             options.setdefault('collision_envelope', loaded)
         return optimize_joint_grasp(position, speed, center, yaw, box_half_size=size,
-                                    table_height=table_height, approach_speed_limit=approach_speed_limit, **options)
+                                    table_height=table_height, approach_speed_limit=approach_speed_limit,
+                                    tip_depth=tip_depth, **options)
 
     def pickup_clear(pickup):
         if pickup is None:

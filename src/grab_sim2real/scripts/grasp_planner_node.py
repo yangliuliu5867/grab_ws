@@ -46,6 +46,7 @@ class GraspPlannerNode:
             yaw_rate_limit_rad_s=float(rospy.get_param('~yaw_rate_limit_rad_s', 1.20)),
             table_height_m=float(rospy.get_param('~table_height_m', 0.0)),
             box_half_size_m=tuple(rospy.get_param('~box_half_size_m', [0.04, 0.04, 0.04])),
+            tip_depth_m=float(rospy.get_param('~tip_depth_m', 0.0)),
             grip_friction=float(rospy.get_param('~grip_friction', 1.1)),
             grip_stiffness=float(rospy.get_param('~grip_stiffness', 300.0)),
             preload_force_n=float(rospy.get_param('~preload_force_n', 12.0)),

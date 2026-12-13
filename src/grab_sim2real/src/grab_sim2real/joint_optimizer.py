@@ -63,6 +63,11 @@ class JointOptPlan(JointPlan):
     constraint_violations: dict | None = None
     grip_compression: float = .008
     capture_dynamics: CaptureDynamics | None = None
+    tip_depth: float = 0.
+
+    @property
+    def contact_center(self):
+        return self.grasp_center - np.array([0., 0., self.tip_depth])
 
     def sample(self, t):
         if self.curve is None or self.curve.coefficients.shape[-1] < 5:
@@ -160,7 +165,8 @@ class _Problem:
         self.firm_min_forward_speed = max(firm_min_forward_speed, lift_min_forward_speed)
         self.carry_risk = np.clip((payload_mass-.18)/.10, 0., 1.)*np.clip(grasp_speed/.8, 0., 1.)
         self.table = table_height + .008
-        self.contact_center = center - [0., 0., min(tip_depth, max(0., size[2]-.015))]
+        self.tip_depth = min(tip_depth, max(0., size[2]-.015))
+        self.contact_center = center - [0., 0., self.tip_depth]
         self.width = 2. * size[1]
         self.thrust_limit = np.array([15., 15., 15.-self.carry_risk*payload_mass*gravity/vehicle_mass,
                                       15.-payload_mass*gravity/vehicle_mass])
@@ -772,14 +778,14 @@ def optimize_joint_grasp(start_position, start_velocity, box_center, box_yaw, *,
         firm_time=float(curve.knots[3]), open_delta=problem.open_delta, warm_start_params=world_params,
         solve_time_ms=(perf_counter()-started)*1000., converged=result is None or bool(result.success),
         constraint_violations=report, grip_compression=problem.grip_compression,
-        capture_dynamics=problem.capture)
+        capture_dynamics=problem.capture, tip_depth=problem.tip_depth)
 
 
 def joint_grasp_window(plan, position, velocity, body_rotation, delta, kinematics, *, contact_speed=0.):
     """Gate the planned clamp on the measured position and approach direction."""
     target_rotation = rotz(plan.yaw)
     tip = position + body_rotation @ kinematics.tip_center_body(delta)
-    local = target_rotation.T @ (tip - plan.grasp_center)
+    local = target_rotation.T @ (tip - getattr(plan, 'contact_center', plan.grasp_center))
     local_velocity = target_rotation.T @ velocity
     return (-.09 <= local[0] <= .045 and abs(local[1]) < .055 and abs(local[2]) < .045
             and -.025 <= local_velocity[0] <= max(1.4, contact_speed+.15) and abs(local_velocity[1]) < .20)

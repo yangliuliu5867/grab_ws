@@ -61,7 +61,7 @@ def check_dynamic_grasp_window(
     body_gyro_rad_s=(0.0, 0.0, 0.0),
     delta_dot_m_s: float = 0.0,
 ) -> tuple[bool, np.ndarray, np.ndarray]:
-    """Check 3D relative jaw-tip position and relative velocity in the target frame."""
+    """Check jaw-tip position and relative velocity at the planned contact center."""
     pos_w = np.asarray(pos_world, dtype=float)
     vel_w = np.asarray(vel_world, dtype=float)
     t_vel_w = np.asarray(target_vel_world, dtype=float)
@@ -75,7 +75,7 @@ def check_dynamic_grasp_window(
     omega_w = body_rot @ gyro_b
     v_tip_w = vel_w + np.cross(omega_w, r_tip_w) + (body_rot @ tip_slope_body) * float(delta_dot_m_s)
 
-    local_pos = target_rot.T @ (pos_w + r_tip_w - mission.grasp_center)
+    local_pos = target_rot.T @ (pos_w + r_tip_w - mission.contact_center)
     local_rel_vel = target_rot.T @ (v_tip_w - t_vel_w)
 
     max_axial_speed = max(0.35, min(1.40, float(contact_speed_m_s) + 0.30))
@@ -118,6 +118,7 @@ class PlannerConfig:
     mocap_loss_debounce_s: float = 0.12
     miss_window_timeout_s: float = 0.45
     closure_timeout_s: float = 0.65
+    tip_depth_m: float = 0.0
 
     def __post_init__(self):
         if self.grasp_confirm_mode not in ('current', 'mocap_carry'):
@@ -234,6 +235,7 @@ class PlannerRuntime:
                 obstacles=obs_arr,
                 table_height=self.cfg.table_height_m,
                 box_half_size=tuple(self.cfg.box_half_size_m),
+                tip_depth=self.cfg.tip_depth_m,
                 preload_force=self.cfg.preload_force_n,
                 transfer_speed_limit=self.cfg.transfer_speed_limit_m_s,
                 approach_speed_limit=self.cfg.approach_speed_limit_m_s,
