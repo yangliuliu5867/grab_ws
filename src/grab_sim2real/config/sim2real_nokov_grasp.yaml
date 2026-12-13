@@ -14,9 +14,9 @@ estimator:
 
 # Conservative real-flight speeds (start slow; increase only after hover & low-speed grasp tests)
 grasp_speed_m_s: 1.00
-approach_speed_limit_m_s: 1.18
+approach_speed_limit_m_s: 1.24
 transfer_speed_limit_m_s: 1.00
-lift_through_speed_m_s: 0.71
+lift_through_speed_m_s: 0.62
 loaded_departure_forward_m: 0.35
 yaw_rate_limit_rad_s: 1.20
 require_grasp_confirmation: true

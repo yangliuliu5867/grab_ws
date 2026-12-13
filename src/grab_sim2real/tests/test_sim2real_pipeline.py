@@ -957,9 +957,9 @@ def nokov_real_box_profile():
 def test_nokov_real_box_solves_one_meter_per_second_grasp_and_delivery(nokov_real_box_profile):
     _, planner, actuator = nokov_real_box_profile
     assert planner.grasp_speed_m_s == 1.00
-    assert planner.approach_speed_limit_m_s == 1.18
+    assert planner.approach_speed_limit_m_s == 1.24
     assert planner.transfer_speed_limit_m_s == 1.00
-    assert planner.lift_through_speed_m_s == .71
+    assert planner.lift_through_speed_m_s == .62
 
     runtime = PlannerRuntime(planner, actuator)
     start, center, goal = [0., 0., 1.40], [1.65, .12, 1.045], [2.65, .12, 1.425]
@@ -1098,6 +1098,40 @@ def test_nokov_plan_keeps_forward_speed_at_lift_handoff_from_bag_start(nokov_rea
     forward_speeds = [mission.sample(t)[1] @ axis
                       for t in np.linspace(mission.grasp_time, mission.firm_time + .20, 25)]
     assert min(forward_speeds) >= .50
+
+
+@pytest.mark.parametrize('box_z', [1.028, 1.031])
+def test_nokov_230520_bag_certifies_nonreversing_loaded_departure(nokov_real_box_profile, box_z):
+    profile, planner, actuator = nokov_real_box_profile
+    start = np.array([-.768, -.122, 1.384])
+    # Odometry and target heading from the bag's hover pre-solve.
+    velocity = np.array([.029858, -.021943, .001528])
+    initial_yaw = -.00859936
+    (center, yaw, goal), _ = _queue_planner_target(
+        _start_state=lambda: (start, velocity, initial_yaw, 0., 0.),
+        target_center=np.array([1.189, -.114, box_z]), target_yaw=3.03931311,
+        symmetric_target_yaw=profile['symmetric_target_yaw'],
+        delivery_goal=np.asarray(profile['delivery_goal_m']),
+        delivery_goal_relative_to_target=profile['delivery_goal_relative_to_target'],
+        delivery_goal_use_world_z=profile['delivery_goal_use_world_z'],
+    )
+    runtime = PlannerRuntime(planner, actuator)
+    mission = runtime.plan(start, velocity, center, yaw, goal,
+                           initial_yaw=initial_yaw, enforce_calibration=True)
+
+    assert mission.loaded_mode == 'joint'
+    assert mission.end_time > mission.transfer_time == mission.firm_time > mission.grasp_time > 0.
+    for constraint in runtime.CRITICAL_VIOLATION_LIMITS:
+        assert mission.pickup.constraint_violations[constraint] < 1e-3, constraint
+    axis = np.array([math.cos(yaw), math.sin(yaw), 0.])
+    assert mission.sample(mission.firm_time)[1] @ axis >= planner.lift_through_speed_m_s - 1e-5
+    departure_time = mission.transfer.knots[1]
+    departure_start = mission.transfer(0.)[0]
+    departure_end = mission.transfer(departure_time)[0]
+    assert (departure_end - departure_start) @ axis == pytest.approx(planner.loaded_departure_forward_m)
+    _, departure_velocity, _ = mission.transfer.sample_many(np.linspace(0., departure_time, 101))
+    assert np.min(departure_velocity @ axis) >= -1e-8
+    np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1e-8)
 
 
 @pytest.mark.parametrize('mode', ['velocity', 'position'])
