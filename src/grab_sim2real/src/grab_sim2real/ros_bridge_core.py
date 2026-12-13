@@ -113,6 +113,8 @@ class PlannerConfig:
     mocap_lift_grace_s: float = 0.55
     mocap_min_rise_m: float = 0.04
     mocap_max_horizontal_distance_m: float = 0.18
+    mocap_carry_vertical_m: float = 0.38
+    mocap_loss_vertical_m: float = 0.40
     mocap_loss_debounce_s: float = 0.12
     miss_window_timeout_s: float = 0.45
     closure_timeout_s: float = 0.65
@@ -122,9 +124,12 @@ class PlannerConfig:
             raise ValueError('grasp_confirm_mode must be current or mocap_carry')
         limits = (self.mocap_close_hold_s, self.mocap_firm_delta_tolerance_m,
                   self.mocap_lift_grace_s, self.mocap_min_rise_m,
-                  self.mocap_max_horizontal_distance_m, self.mocap_loss_debounce_s)
+                  self.mocap_max_horizontal_distance_m, self.mocap_carry_vertical_m,
+                  self.mocap_loss_vertical_m, self.mocap_loss_debounce_s)
         if any(not (math.isfinite(value) and value > 0.) for value in limits):
             raise ValueError('Mocap carry thresholds must be finite and positive')
+        if self.mocap_carry_vertical_m > self.mocap_loss_vertical_m:
+            raise ValueError('Mocap carry vertical distance must not exceed the loss distance')
 
 
 class PlannerRuntime:
@@ -177,8 +182,18 @@ class PlannerRuntime:
     def _mocap_carry_lost(self, t, box, pos_w):
         if t - self.mocap_lift_started_s < self.cfg.mocap_lift_grace_s:
             return False
-        carried = (box is not None and box[2] - self.box_z0 >= self.cfg.mocap_min_rise_m
-                   and np.linalg.norm(box[:2] - pos_w[:2]) <= self.cfg.mocap_max_horizontal_distance_m)
+        carried = False
+        if box is not None and np.linalg.norm(box[:2] - pos_w[:2]) <= self.cfg.mocap_max_horizontal_distance_m:
+            vertical_gap = pos_w[2] - box[2]
+            if self.confirmed_latch:
+                # Require relative proximity after pickup, with hysteresis for vertical motion.
+                vertical_limit = (self.cfg.mocap_loss_vertical_m if self.mocap_loss_since_s is None
+                                  else self.cfg.mocap_carry_vertical_m)
+                carried = 0.0 <= vertical_gap <= vertical_limit
+            else:
+                # A box still on the table can be close to the jaws before pickup is confirmed.
+                carried = (0.0 <= vertical_gap <= self.cfg.mocap_loss_vertical_m
+                           and box[2] - self.box_z0 >= self.cfg.mocap_min_rise_m)
         if carried:
             self.confirmed_latch = True
             self.mocap_loss_since_s = None

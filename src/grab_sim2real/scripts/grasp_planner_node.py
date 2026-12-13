@@ -57,6 +57,8 @@ class GraspPlannerNode:
             mocap_lift_grace_s=float(rospy.get_param('~mocap_lift_grace_s', 0.55)),
             mocap_min_rise_m=float(rospy.get_param('~mocap_min_rise_m', 0.04)),
             mocap_max_horizontal_distance_m=float(rospy.get_param('~mocap_max_horizontal_distance_m', 0.18)),
+            mocap_carry_vertical_m=float(rospy.get_param('~mocap_carry_vertical_m', 0.38)),
+            mocap_loss_vertical_m=float(rospy.get_param('~mocap_loss_vertical_m', 0.40)),
             mocap_loss_debounce_s=float(rospy.get_param('~mocap_loss_debounce_s', 0.12)),
             miss_window_timeout_s=float(rospy.get_param('~miss_window_timeout_s', 0.45)),
             closure_timeout_s=float(rospy.get_param('~closure_timeout_s', 0.65)),

@@ -26,6 +26,8 @@ mocap_firm_delta_tolerance_m: 0.008
 mocap_lift_grace_s: 0.55
 mocap_min_rise_m: 0.04
 mocap_max_horizontal_distance_m: 0.18
+mocap_carry_vertical_m: 0.38
+mocap_loss_vertical_m: 0.40
 mocap_loss_debounce_s: 0.12
 # Wall-clock deadlines still apply when a late window entry delays the pickup reference.
 miss_window_timeout_s: 0.45
@@ -120,8 +122,8 @@ mocap:
   reacquire_after_rejects: 5
   timeout_s: 0.25
 
-# Apply the CTBR PPO residual through the gated NMPC attitude bridge.
-enable_residual: true
+# Use NMPC without the 500 g CTBR PPO checkpoint for the 200 g box.
+enable_residual: false
 # Replay of nokov_real_grasp_20261212_231237.bag linked the +2 degree trim
 # to insufficient lateral correction for the +8–10 cm Y tracking error.
 nmpc_model_roll_trim_deg: 0.0

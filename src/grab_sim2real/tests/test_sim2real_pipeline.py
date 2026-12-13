@@ -1043,9 +1043,10 @@ def mocap_carry_mission():
     vehicle = box - runtime.actuator.kinematics.tip_center_body(mission.open_delta)
     held = box + [0., 0., .06]
 
-    def step(t, target, **kwargs):
+    def step(t, target, *, position=None, **kwargs):
         return runtime.step_closed_loop(
-            elapsed_s=t, pos_world=vehicle, vel_world=[.4, 0., 0.], quat_xyzw=[0., 0., 0., 1.],
+            elapsed_s=t, pos_world=vehicle if position is None else position,
+            vel_world=[.4, 0., 0.], quat_xyzw=[0., 0., 0., 1.],
             measured_delta_m=kwargs.pop('measured_delta_m', mission.open_delta),
             box_pos_world=target, **kwargs,
         )
@@ -1088,7 +1089,27 @@ def test_mocap_carry_confirms_lift_and_completes_delivery(mocap_carry_mission):
     assert cmd['phase'] == 'delivery_hold' and cmd['finished'] and act.phase_cmd == 'HOLD'
 
 
-@pytest.mark.parametrize('failure', ['never_rose', 'dropped', 'detached', 'stale'])
+def test_mocap_carry_keeps_box_confirmed_through_delivery_height_dip(mocap_carry_mission):
+    case = mocap_carry_mission
+    rt, step = case.runtime, case.step
+    check_t = _start_mocap_carry_lift(case) + rt.cfg.mocap_lift_grace_s + .01
+    cmd, _, _ = step(check_t, case.held)
+    assert cmd['loaded']
+    delivery_t = case.mission.end_time - rt.time_shift_s + .01
+    cmd, _, _ = step(delivery_t, case.held)
+    assert cmd['phase'] == 'delivery_hold'
+
+    box = case.box + [.03, 0., .02]
+    for index, gap in enumerate((.41, .375, .395, .37)):
+        drone = box + [.02, 0., gap]
+        t = delivery_t + .01 + index * .08
+        cmd, _, act = step(t, box, position=drone)
+        assert cmd['phase'] == 'delivery_hold' and cmd['loaded'] and cmd['finished']
+        assert act.phase_cmd == 'HOLD'
+    assert rt.mocap_loss_since_s is None
+
+
+@pytest.mark.parametrize('failure', ['never_rose', 'dropped', 'vertical_separation', 'detached', 'stale'])
 def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure):
     case = mocap_carry_mission
     rt, step = case.runtime, case.step
@@ -1101,14 +1122,15 @@ def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure
         cmd, _, _ = step(check_t + .04, case.held)
         assert cmd['loaded']
         check_t += .06
-    bad_box = {'never_rose': case.box, 'dropped': case.box,
+    bad_box = {'never_rose': case.box, 'dropped': case.box, 'vertical_separation': case.held,
                'detached': case.held + [.25, 0., 0.], 'stale': None}[failure]
-    cmd, _, act = step(check_t, bad_box)
+    drone = (bad_box + [0., 0., .41] if failure in ('dropped', 'vertical_separation') else case.vehicle)
+    cmd, _, act = step(check_t, bad_box, position=drone)
     assert cmd['phase'] != 'failed' and act.phase_cmd == 'HOLD'
-    cmd, horizon, act = step(check_t + rt.cfg.mocap_loss_debounce_s + .01, bad_box)
+    cmd, horizon, act = step(check_t + rt.cfg.mocap_loss_debounce_s + .01, bad_box, position=drone)
     assert cmd['phase'] == 'failed' and cmd['fail_reason'] == 'load_lost_in_flight'
     assert not cmd['loaded'] and act.phase_cmd == 'HOLD'
-    np.testing.assert_allclose(horizon[:, :3], np.broadcast_to(case.vehicle, (HORIZON_POINTS, 3)))
+    np.testing.assert_allclose(horizon[:, :3], np.broadcast_to(drone, (HORIZON_POINTS, 3)))
     np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
 
 
@@ -1327,6 +1349,7 @@ def test_m2006_fast_close_requires_continuous_stall():
 
 def test_ctbr_residual_zero_torch_passthrough():
     ckpt = PKG_ROOT / 'config' / 'fixed_full_ctbr_ppo_vehicle1875_500g_v1_step16384.pt'
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
     assert ckpt.is_file()
 
     common = dict(
@@ -1340,7 +1363,9 @@ def test_ctbr_residual_zero_torch_passthrough():
     )
 
     # Must succeed WITHOUT importing torch when enabled=False!
-    rt_off = ResidualBridgeRuntime(ResidualBridgeConfig(checkpoint_path=str(ckpt), enabled=False))
+    rt_off = ResidualBridgeRuntime(ResidualBridgeConfig(
+        checkpoint_path=str(ckpt), enabled=profile['enable_residual'],
+    ))
     assert rt_off.predict is None
     th, rates, active = rt_off.step(
         baseline_throttle=0.47, baseline_rates=[0.1, -0.1, 0.05],
@@ -1352,7 +1377,7 @@ def test_ctbr_residual_zero_torch_passthrough():
 def test_ctbr_residual_active_policy_bounds():
     pytest.importorskip('torch')
     ckpt = PKG_ROOT / 'config' / 'fixed_full_ctbr_ppo_vehicle1875_500g_v1_step16384.pt'
-    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_grasp.yaml').read_text())
     common = dict(
         pos=[0.5, 0.0, 1.0],
         vel=[0.4, 0.0, 0.0],
@@ -1395,7 +1420,7 @@ def test_ros1_configs_launch_and_python38_compatibility():
     assert len(cfg['actuator']['current_grasp']['empty_baseline_deg_knots']) == 5
     for name in ('sim2real_grasp', 'sim2real_nokov_grasp', 'sim2real_nokov_empty_grasp'):
         profile = yaml.safe_load((PKG_ROOT / 'config' / f'{name}.yaml').read_text())
-        assert profile['enable_residual'] is (name != 'sim2real_nokov_empty_grasp')
+        assert profile['enable_residual'] is (name == 'sim2real_grasp')
 
     launches = {path: ET.parse(path).getroot() for path in SRC_ROOT.rglob('*.launch')}
     assert all(root.tag == 'launch' for root in launches.values())
@@ -1476,7 +1501,9 @@ def test_roslaunch_pose_source_routing(monkeypatch):
     nodes, params = load(SIM2REAL_LAUNCH, f'config_file:={nokov_grasp_profile}')
     assert params['/grasp_planner_node/symmetric_target_yaw'] is True
     assert params['/grasp_planner_node/grasp_confirm_mode'] == 'mocap_carry'
-    assert params['/ctbr_residual_node/enable_residual'] is True
+    assert params['/grasp_planner_node/mocap_carry_vertical_m'] == .38
+    assert params['/grasp_planner_node/mocap_loss_vertical_m'] == .40
+    assert params['/ctbr_residual_node/enable_residual'] is False
     assert '/ctbr_residual_node/enable_residual_override' not in params
     assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 0.0
     assert '/mocap_target_bridge/mocap_target_topic' not in params
