@@ -1503,6 +1503,10 @@ def test_ros1_configs_launch_and_python38_compatibility():
     for name in ('sim2real_grasp', 'sim2real_nokov_grasp', 'sim2real_nokov_empty_grasp'):
         profile = yaml.safe_load((PKG_ROOT / 'config' / f'{name}.yaml').read_text())
         assert profile['enable_residual'] is (name == 'sim2real_grasp')
+        if name == 'sim2real_nokov_grasp':
+            assert profile['nmpc_disable_xy_integral_on_track'] is False
+            assert profile['nmpc_xy_integral_gain'] == 0.30
+            assert profile['nmpc_model_roll_trim_deg'] == 0.0
 
     launches = {path: ET.parse(path).getroot() for path in SRC_ROOT.rglob('*.launch')}
     assert all(root.tag == 'launch' for root in launches.values())
@@ -1587,7 +1591,10 @@ def test_roslaunch_pose_source_routing(monkeypatch):
     assert params['/grasp_planner_node/mocap_loss_vertical_m'] == .40
     assert params['/ctbr_residual_node/enable_residual'] is False
     assert '/ctbr_residual_node/enable_residual_override' not in params
-    assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 0.5
+    assert params['/single_offboard_fsm/nmpc_disable_xy_integral_on_track'] is False
+    assert params['/single_offboard_fsm/nmpc_xy_integral_gain'] == 0.30
+    assert params['/single_offboard_fsm/nmpc_xy_integral_limit'] == 0.10
+    assert params['/single_offboard_fsm/nmpc_model_roll_trim_deg'] == 0.0
     assert '/mocap_target_bridge/mocap_target_topic' not in params
     assert params['/mocap_target_bridge/mocap/mocap_target_topic'] == '/vrpn_client_node/box/pose'
     nodes, params = load(
