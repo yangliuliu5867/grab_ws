@@ -166,6 +166,7 @@ class PlannerRuntime:
         self.capture_delay_s: float = 0.0
         self.confirmed_latch = False
         self.mocap_clamp_since_s: float | None = None
+        self.mocap_confirm_hold_pos: np.ndarray | None = None
         self.mocap_lift_started_s: float | None = None
         self.box_z0: float | None = None
         self.mocap_loss_since_s: float | None = None
@@ -354,17 +355,20 @@ class PlannerRuntime:
         self.lift_bridge_join_mission_t = float(join_t)
         self.time_shift_s = float(join_t - (elapsed_s + bridge_duration))
 
-    def _sample_active_reference(self, query_elapsed_s: float, *, lift_allowed: bool):
+    def _mocap_pickup_preview_end(self):
+        assert self.mission is not None
+        return self.mission.firm_time + self.capture_delay_s + max(.22, self.cfg.mocap_close_hold_s + .10)
+
+    def _sample_active_reference(self, query_elapsed_s: float, *, lift_allowed: bool,
+                                 preview_lift: bool, lift_hold_t: float | None):
         if self.exec_phase == 'failed' or self.mission is None:
             hold_p = np.zeros(3, dtype=float) if self.fail_hold_pos is None else self.fail_hold_pos
             return hold_p.copy(), np.zeros(3, dtype=float), np.zeros(3, dtype=float), float(self.fail_hold_yaw), 0.0
+        if self.mocap_confirm_hold_pos is not None:
+            return self.mocap_confirm_hold_pos.copy(), np.zeros(3), np.zeros(3), self.mission.yaw, 0.0
 
-        t_q = max(0.0, float(query_elapsed_s))
-        waiting_for_box = lift_allowed and self.mocap_lift_started_s is not None and not self.confirmed_latch
-        lift_preview_end = self.mocap_lift_started_s + self.LIFT_BRIDGE_DURATION_S if waiting_for_box else np.inf
-        hold_after_lift = t_q >= lift_preview_end
-        t_q = min(t_q, lift_preview_end)
-        if lift_allowed and self.lift_bridge is not None and not hold_after_lift:
+        t_q = max(0.0, float(query_elapsed_s)) if lift_hold_t is None else lift_hold_t
+        if lift_allowed and self.lift_bridge is not None and lift_hold_t is None:
             bridge_dt = float(self.lift_bridge.knots[-1])
             local_bt = t_q - self.lift_bridge_start_elapsed
             if 0.0 <= local_bt < bridge_dt:
@@ -373,8 +377,8 @@ class PlannerRuntime:
 
         mission_t = float(np.clip(t_q + (self.time_shift_s if lift_allowed else -self.capture_delay_s),
                                   0.0, self.mission.end_time))
-        p, v, a, yaw, yd = self.mission.execution_sample(mission_t, lift_allowed=lift_allowed)
-        if hold_after_lift:
+        p, v, a, yaw, yd = self.mission.execution_sample(mission_t, lift_allowed=lift_allowed or preview_lift)
+        if lift_hold_t is not None:
             return np.asarray(p, dtype=float), np.zeros(3), np.zeros(3), float(yaw), 0.0
         return np.asarray(p, dtype=float), np.asarray(v, dtype=float), np.asarray(a, dtype=float), float(yaw), float(yd)
 
@@ -382,13 +386,29 @@ class PlannerRuntime:
                        n_points: int = HORIZON_POINTS, dt: float = HORIZON_DT) -> np.ndarray:
         """Sample synchronized 9-point NMPC reference horizon `[x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot]`."""
         start = float(elapsed_s)
+        # Gate preview by the elapsed time, so future rows continue across
+        # firm contact while the mocap confirmation window is still open.
+        preview_lift = (
+            self.mission is not None and self.cfg.grasp_confirm_mode == 'mocap_carry'
+            and self.exec_phase in ('approach', 'closing', 'contact_confirm')
+            and start <= self._mocap_pickup_preview_end()
+        )
+        lift_hold_t = None
+        if lift_allowed and self.mocap_lift_started_s is not None and not self.confirmed_latch:
+            preview_end = self.mocap_lift_started_s + self.LIFT_BRIDGE_DURATION_S
+            # Hold only once the aircraft actually reaches the lift limit.
+            if start >= preview_end:
+                lift_hold_t = preview_end
         if self.mission is not None and self.exec_phase == 'approach' and not lift_allowed:
             # Keep the planned contact-speed segment ahead of a late aircraft.
             # Advance each horizon row from the same anchor through the certified pickup path.
             start = min(start, self.mission.grasp_time)
         rows = []
         for k in range(int(n_points)):
-            p, v, a, yaw, yd = self._sample_active_reference(start + k * float(dt), lift_allowed=lift_allowed)
+            p, v, a, yaw, yd = self._sample_active_reference(
+                start + k * float(dt), lift_allowed=lift_allowed,
+                preview_lift=preview_lift, lift_hold_t=lift_hold_t,
+            )
             rows.append(np.r_[p, v, a, yaw, yd])
         arr = np.asarray(rows, dtype=float)
         if arr.shape != (int(n_points), 11) or not np.all(np.isfinite(arr)):
@@ -492,12 +512,17 @@ class PlannerRuntime:
                     self._fail('empty_stroke_limit_missed_object', pos_w, yaw_now)
                 elif t > self.mission.firm_time + self.cfg.closure_timeout_s:
                     self._fail('grasp_confirmation_timeout', pos_w, yaw_now)
+                elif mocap_carry and (self.mocap_confirm_hold_pos is not None or t > self._mocap_pickup_preview_end()):
+                    if self.mocap_confirm_hold_pos is None:
+                        self.mocap_confirm_hold_pos = pos_w.copy()
                 elif effective_confirmed:
                     if mocap_carry:
                         self.mocap_lift_started_s = t
+                        # Keep the same trajectory clock used in the preview.
+                        self.time_shift_s = -self.capture_delay_s
                     else:
                         self.confirmed_latch = True
-                    self._build_lift_bridge(t, pos_w, vel_w)
+                        self._build_lift_bridge(t, pos_w, vel_w)
                     self.exec_phase = 'lift'
 
             elif self.exec_phase in ('lift', 'transfer', 'delivery_hold'):

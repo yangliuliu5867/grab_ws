@@ -1230,6 +1230,96 @@ def test_velocity_pregrasp_brakes_before_limit_and_corrects_overshoot():
 
 
 @pytest.fixture
+def nokov_235315_mission(nokov_real_box_profile):
+    _, planner, actuator = nokov_real_box_profile
+    runtime = PlannerRuntime(planner, actuator)
+    # Hover pre-solve at 11.622 s in 235315.bag.
+    box = np.array([.90131031, -.16943799, 1.02523311])
+    yaw = 3.10865201 - math.pi
+    axis = np.array([math.cos(yaw), math.sin(yaw), 0.])
+    mission = runtime.plan(
+        [-.75875664, -.14117409, 1.38873231], [-.04268890, -.00666050, .00037838],
+        box, yaw, [box[0] + 1.50, box[1], 1.425], initial_yaw=.00466285,
+        enforce_calibration=True,
+    )
+    rotation = flat_rotation(np.zeros(3), yaw)
+    quat = [0., 0., math.sin(yaw / 2.), math.cos(yaw / 2.)]
+
+    def step(t, delta, *, outside_window=False, position=None, speed=.95):
+        if position is None:
+            tip = rotation @ runtime.actuator.kinematics.tip_center_body(delta)
+            position = mission.contact_center - tip - (.20 if outside_window else .02) * axis
+        return runtime.step_closed_loop(
+            elapsed_s=t, pos_world=position, vel_world=speed * axis, quat_xyzw=quat,
+            measured_delta_m=delta, box_pos_world=box,
+        )
+
+    return runtime, mission, axis, step
+
+
+def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_235315_mission):
+    runtime, mission, axis, step = nokov_235315_mission
+    entry_delay = .05
+    closing = mission.grasp_time + entry_delay
+    confirming = mission.firm_time + entry_delay + .005
+    lift = confirming + runtime.cfg.mocap_close_hold_s + .005
+    firm_delta = mission.sample_winch(mission.firm_time)[0]
+    closing_delta = firm_delta - runtime.cfg.mocap_firm_delta_tolerance_m - .004
+
+    steps = [
+        (mission.grasp_time - .20, 'approach', mission.open_delta),
+        (closing - .01, 'approach', mission.open_delta),
+        (closing, 'closing', mission.open_delta),
+        (confirming - .02, 'closing', closing_delta),
+        (confirming, 'contact_confirm', firm_delta),
+        (lift - .02, 'contact_confirm', firm_delta),
+        (lift, 'lift', firm_delta),
+        (lift + .02, 'lift', firm_delta),
+        (lift + runtime.cfg.mocap_lift_grace_s - .01, 'lift', firm_delta),
+    ]
+    for t, phase, delta in steps:
+        # A lagging velocity measurement at confirmation must not reset the planned reference.
+        cmd, horizon, act = step(t, delta, outside_window=phase == 'approach',
+                                 speed=.16 if phase == 'lift' else .95)
+        assert cmd['phase'] == phase
+        assert not cmd['loaded']
+        assert act.phase_cmd == {'approach': 'OPEN', 'closing': 'CLOSE',
+                                 'contact_confirm': 'CLOSE', 'lift': 'HOLD'}[phase]
+        anchor = min(t, mission.grasp_time) if phase == 'approach' else t - entry_delay
+        expected = [np.hstack(mission.sample(anchor + i * HORIZON_DT)) for i in range(HORIZON_POINTS)]
+        np.testing.assert_allclose(horizon, expected, atol=1.e-9)
+        np.testing.assert_allclose(cmd['velocity'], horizon[0, 3:6])
+        assert np.min(horizon[:, 3:6] @ axis) >= .55
+
+
+def test_nokov_mocap_carry_stalled_claws_hold_then_timeout(nokov_235315_mission):
+    runtime, mission, axis, step = nokov_235315_mission
+    closing = mission.grasp_time + .05
+    cmd, _, act = step(closing, 0.)
+    assert cmd['phase'] == 'closing' and act.phase_cmd == 'CLOSE'
+    grace_end = mission.firm_time + .05 + max(.22, runtime.cfg.mocap_close_hold_s + .10)
+    cmd, horizon, act = step(grace_end - .01, 0.)
+    assert cmd['phase'] == 'contact_confirm' and act.phase_cmd == 'CLOSE'
+    assert np.min(horizon[:, 3:6] @ axis) >= .55
+
+    hold_position = mission.sample(grace_end - .05)[0] - .08 * axis
+    for t, position in ((grace_end + .01, hold_position),
+                        (grace_end + .20, hold_position + .02 * axis)):
+        cmd, horizon, act = step(t, 0., position=position)
+        assert cmd['phase'] == 'contact_confirm' and act.phase_cmd == 'CLOSE'
+        assert not cmd['loaded']
+        np.testing.assert_allclose(horizon[:, :3], np.broadcast_to(hold_position, (HORIZON_POINTS, 3)))
+        np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
+        np.testing.assert_array_equal(cmd['velocity'], np.zeros(3))
+
+    cmd, horizon, act = step(mission.firm_time + runtime.cfg.closure_timeout_s + .01, 0.,
+                             position=hold_position)
+    assert cmd['phase'] == 'failed' and cmd['fail_reason'] == 'grasp_confirmation_timeout'
+    assert act.phase_cmd == 'STOP' and not cmd['loaded']
+    np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
+
+
+@pytest.fixture
 def mocap_carry_mission():
     runtime = PlannerRuntime(
         PlannerConfig(grasp_confirm_mode='mocap_carry', mocap_close_hold_s=.30),
@@ -1275,9 +1365,12 @@ def test_mocap_carry_confirms_lift_and_completes_delivery(mocap_carry_mission):
     case = mocap_carry_mission
     rt, mission, step = case.runtime, case.mission, case.step
     grace_end = _start_mocap_carry_lift(case) + rt.cfg.mocap_lift_grace_s
-    cmd, horizon, act = step(grace_end - .01, case.held)
+    preview_t = grace_end - .01
+    cmd, horizon, act = step(preview_t, case.held)
     assert not cmd['loaded'] and act.phase_cmd == 'HOLD'
-    np.testing.assert_array_equal(horizon[-1, 3:9], np.zeros(6))
+    np.testing.assert_allclose(horizon[-1], np.hstack(
+        mission.sample(preview_t + (HORIZON_POINTS - 1) * HORIZON_DT + rt.time_shift_s),
+    ))
     cmd, _, act = step(grace_end + .01, case.held, actuator_load_lost=True)
     assert cmd['loaded'] and act.phase_cmd == 'HOLD'
     transfer_t = max(grace_end + .02, mission.transfer_time - rt.time_shift_s + .01)
@@ -1325,6 +1418,12 @@ def test_mocap_carry_lost_box_debounces_then_hovers(mocap_carry_mission, failure
     drone = (bad_box + [0., 0., .41] if failure in ('dropped', 'vertical_separation') else case.vehicle)
     cmd, _, act = step(check_t, bad_box, position=drone)
     assert cmd['phase'] != 'failed' and act.phase_cmd == 'HOLD'
+    if failure == 'never_rose':
+        # The actual lift preview ends while box-loss confirmation is pending.
+        elapsed = rt.mocap_lift_started_s + rt.LIFT_BRIDGE_DURATION_S + .001
+        cmd, horizon, _ = step(elapsed, bad_box, position=drone)
+        assert cmd['phase'] == 'lift'
+        np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
     cmd, horizon, act = step(check_t + rt.cfg.mocap_loss_debounce_s + .01, bad_box, position=drone)
     assert cmd['phase'] == 'failed' and cmd['fail_reason'] == 'load_lost_in_flight'
     assert not cmd['loaded'] and act.phase_cmd == 'HOLD'

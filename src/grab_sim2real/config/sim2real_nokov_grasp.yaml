@@ -17,7 +17,8 @@ grasp_speed_m_s: 1.00
 approach_speed_limit_m_s: 1.24
 transfer_speed_limit_m_s: 1.00
 lift_through_speed_m_s: 0.62
-loaded_departure_forward_m: 0.35
+# Keep the loaded departure moving through the mocap confirmation horizon.
+loaded_departure_forward_m: 0.65
 yaw_rate_limit_rad_s: 1.20
 require_grasp_confirmation: true
 grasp_confirm_mode: "mocap_carry"  # Set to "current" to use M2006 current confirmation.
