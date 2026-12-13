@@ -20,6 +20,7 @@ lift_through_speed_m_s: 0.25
 loaded_departure_forward_m: 0.35
 yaw_rate_limit_rad_s: 1.20
 require_grasp_confirmation: true
+# Wall-clock deadlines still apply when a late window entry delays the pickup reference.
 miss_window_timeout_s: 0.45
 closure_timeout_s: 0.65
 

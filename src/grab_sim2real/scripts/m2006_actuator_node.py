@@ -618,30 +618,51 @@ class M2006ActuatorNode:
             max_delta = float(self.mapper.cfg.delta_max_m)
             safe_target_delta = max(0.0, min(max_delta, target_delta))
             current_limit = snap.allowed_current_raw
+            direction = self.mapper.cfg.direction
+            gripping = snap.confirmed or effective_phase in ('CLOSE', 'HOLD')
+            close_limit = min(max_delta, self.detector.cfg.empty_close_delta_m)
+            contact = snap.confirmed or snap.state == M2006GraspDetector.STATE_CANDIDATE
 
-            if snap.confirmed or effective_phase == 'HOLD':
-                # Continuous hold: gentle positive closing bias capped at safe hold_current_raw
-                rpm_cmd = 12.0 * self.mapper.cfg.direction
-                current_limit = min(current_limit, self.detector.cfg.hold_current_raw)
+            if gripping and delta_m >= close_limit:
+                self.pos_pid.reset()
+                self.speed_pid.reset()
+            elif contact or effective_phase == 'HOLD':
+                # Keep the calibrated closing torque through debounce and the handoff to HOLD.
+                self.pos_pid.reset()
+                self.speed_pid.reset()
+                current_out = direction * min(current_limit, self.detector.cfg.hold_current_raw)
             else:
                 # In velocity-mode OPEN, the planner rate already includes
                 # position feedback and braking at the entry opening limit.
                 rpm_cmd = self.mapper.delta_dot_to_output_rpm(target_rate)
+                near_close_target = effective_phase == 'CLOSE' and delta_m >= safe_target_delta - .002
                 if effective_phase == 'CLOSE' or self.command_mode == 'position':
                     pos_rad = self.mapper.counts_to_output_rad(net_counts)
                     target_rad = self.mapper.delta_to_output_rad(safe_target_delta)
                     rpm_position = self.pos_pid.update(target_rad - pos_rad, dt)
-                    # Track the clamped planner position during CLOSE with its rate as feedforward.
                     rpm_cmd = rpm_cmd + rpm_position if effective_phase == 'CLOSE' else rpm_position
+                if effective_phase == 'CLOSE':
+                    # Keep seeking past the planned squeeze position until contact or the empty limit.
+                    min_close_rpm = 0.0
+                    if near_close_target:
+                        max_rate = self.mapper.cfg.v_max_m_s
+                        seek_rate = min(max_rate, max(.40 * max_rate,
+                                                     2.0 * self.detector.cfg.stall_speed_thresh_m_s))
+                        min_close_rpm = self.mapper.delta_dot_to_output_rpm(seek_rate) * direction
+                    rpm_cmd = direction * max(min_close_rpm, rpm_cmd * direction)
                 rpm_limit = self.max_open_rpm if effective_phase == 'OPEN' else self.max_output_rpm
                 rpm_cmd = max(-rpm_limit, min(rpm_limit, rpm_cmd))
-            closing_rpm = rpm_cmd * self.mapper.cfg.direction
-            if (delta_m >= max_delta and closing_rpm > 0.0) or (delta_m <= 0.0 and closing_rpm < 0.0):
-                rpm_cmd = 0.0
-                self.speed_pid.reset()
-            current_out = int(round(self.speed_pid.update(
-                rpm_cmd - output_rpm, dt, output_limit=current_limit,
-            )))
+                closing_rpm = rpm_cmd * direction
+                if (delta_m >= max_delta and closing_rpm > 0.0) or (delta_m <= 0.0 and closing_rpm < 0.0):
+                    rpm_cmd = 0.0
+                    self.speed_pid.reset()
+                current = self.speed_pid.update(rpm_cmd - output_rpm, dt, output_limit=current_limit)
+                if effective_phase == 'CLOSE':
+                    min_current = 0
+                    if near_close_target and delta_dot <= self.detector.cfg.stall_speed_thresh_m_s:
+                        min_current = min(current_limit, self.detector.cfg.hold_current_raw)
+                    current = direction * max(min_current, current * direction)
+                current_out = int(round(current))
         elif ready and effective_phase == 'STOP' and self.active_zero_hold and not snap.empty_limit:
             # Active zero-position hold while idle: prevents tensegrity shell & gearbox friction drift!
             # At 0 deg natural equilibrium, holding current is near 0.00~0.08 A (zero heating).

@@ -140,6 +140,7 @@ class PlannerRuntime:
         self.lift_bridge_start_elapsed: float = 0.0
         self.lift_bridge_join_mission_t: float = 0.0
         self.time_shift_s: float = 0.0
+        self.capture_delay_s: float = 0.0
         self.confirmed_latch = False
 
     def abort_mission(self, hold_pos=None, hold_yaw: float = 0.0, reason: str = 'aborted'):
@@ -266,7 +267,8 @@ class PlannerRuntime:
         """Construct a smooth C2 minimum-jerk bridge from current state into loaded climb."""
         from .minco import MinimumJerk
         assert self.mission is not None
-        p0, v0, a0, _, _ = self.mission.execution_sample(elapsed_s, lift_allowed=False)
+        capture_t = elapsed_s - self.capture_delay_s
+        p0, v0, a0, _, _ = self.mission.execution_sample(capture_t, lift_allowed=False)
         # Blend lightly toward measured position/velocity if close, avoiding huge attitude snaps
         if pos_now is not None and np.linalg.norm(np.asarray(pos_now) - p0) < 0.25:
             p0 = np.asarray(pos_now, dtype=float)
@@ -274,7 +276,7 @@ class PlannerRuntime:
             a0 = np.zeros(3, dtype=float)
 
         bridge_duration = 0.65
-        join_t = min(self.mission.end_time, max(self.mission.firm_time + bridge_duration, elapsed_s + bridge_duration))
+        join_t = min(self.mission.end_time, max(self.mission.firm_time, capture_t) + bridge_duration)
         p1, v1, a1, _, _ = self.mission.execution_sample(join_t, lift_allowed=True)
         if join_t <= self.mission.firm_time + 1e-3 or np.linalg.norm(p1 - p0) < 1e-4:
             self.lift_bridge = None
@@ -305,16 +307,22 @@ class PlannerRuntime:
                 bp, bv, ba = self.lift_bridge(local_bt)
                 return np.asarray(bp, dtype=float), np.asarray(bv, dtype=float), np.asarray(ba, dtype=float), float(self.mission.yaw), 0.0
 
-        mission_t = float(np.clip(t_q + (self.time_shift_s if lift_allowed else 0.0), 0.0, self.mission.end_time))
+        mission_t = float(np.clip(t_q + (self.time_shift_s if lift_allowed else -self.capture_delay_s),
+                                  0.0, self.mission.end_time))
         p, v, a, yaw, yd = self.mission.execution_sample(mission_t, lift_allowed=lift_allowed)
         return np.asarray(p, dtype=float), np.asarray(v, dtype=float), np.asarray(a, dtype=float), float(yaw), float(yd)
 
     def sample_horizon(self, elapsed_s: float, *, lift_allowed: bool,
                        n_points: int = HORIZON_POINTS, dt: float = HORIZON_DT) -> np.ndarray:
         """Sample synchronized 9-point NMPC reference horizon `[x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot]`."""
+        start = float(elapsed_s)
+        if self.mission is not None and self.exec_phase == 'approach' and not lift_allowed:
+            # Keep the planned contact-speed segment ahead of a late aircraft.
+            # Advance each horizon row from the same anchor through the certified pickup path.
+            start = min(start, self.mission.grasp_time)
         rows = []
         for k in range(int(n_points)):
-            p, v, a, yaw, yd = self._sample_active_reference(float(elapsed_s) + k * float(dt), lift_allowed=lift_allowed)
+            p, v, a, yaw, yd = self._sample_active_reference(start + k * float(dt), lift_allowed=lift_allowed)
             rows.append(np.r_[p, v, a, yaw, yd])
         arr = np.asarray(rows, dtype=float)
         if arr.shape != (int(n_points), 11) or not np.all(np.isfinite(arr)):
@@ -378,35 +386,34 @@ class PlannerRuntime:
             time_gate = t >= (self.mission.grasp_time - 0.22 - closure_lead_s)
 
             if self.exec_phase == 'approach':
-                if time_gate and in_window:
-                    self.exec_phase = 'closing'
-                elif t > self.mission.grasp_time + self.cfg.miss_window_timeout_s:
+                if t > self.mission.grasp_time + self.cfg.miss_window_timeout_s:
                     self.exec_phase = 'failed'
                     self.fail_reason = 'missed_grasp_window'
                     self.fail_hold_pos = pos_w.copy()
                     self.fail_hold_yaw = yaw_now
+                elif time_gate and in_window:
+                    # Start a late pass at the contact knot without extending wall-clock deadlines.
+                    self.capture_delay_s = max(0.0, t - self.mission.grasp_time)
+                    self.exec_phase = 'closing'
 
             if self.exec_phase in ('closing', 'contact_confirm'):
-                if t >= self.mission.firm_time and self.exec_phase == 'closing':
+                firm_reached = t - self.capture_delay_s >= self.mission.firm_time
+                if firm_reached:
                     self.exec_phase = 'contact_confirm'
 
                 effective_confirmed = bool(grasp_confirmed) or (
-                    not self.cfg.require_grasp_confirmation and t >= self.mission.firm_time
+                    not self.cfg.require_grasp_confirmation and firm_reached
                 )
-                if actuator_empty_limit:
+                if actuator_empty_limit or t > self.mission.firm_time + self.cfg.closure_timeout_s:
                     self.exec_phase = 'failed'
-                    self.fail_reason = 'empty_stroke_limit_missed_object'
+                    self.fail_reason = ('empty_stroke_limit_missed_object' if actuator_empty_limit
+                                        else 'grasp_confirmation_timeout')
                     self.fail_hold_pos = pos_w.copy()
                     self.fail_hold_yaw = yaw_now
                 elif effective_confirmed:
                     self.confirmed_latch = True
                     self._build_lift_bridge(t, pos_w, vel_w)
                     self.exec_phase = 'lift'
-                elif t > self.mission.firm_time + self.cfg.closure_timeout_s:
-                    self.exec_phase = 'failed'
-                    self.fail_reason = 'grasp_confirmation_timeout'
-                    self.fail_hold_pos = pos_w.copy()
-                    self.fail_hold_yaw = yaw_now
 
             elif self.exec_phase in ('lift', 'transfer', 'delivery_hold'):
                 if self.cfg.require_grasp_confirmation and actuator_load_lost:

@@ -107,22 +107,16 @@ class ActuatorInterface:
 
         lead_s = (self.config.preclosure_lead_s + max(0.0, float(extra_lead_s))) if (is_clamping and not loaded) else 0.0
         query_t = t + lead_s
-        ref_delta, ref_rate = mission.sample_winch(query_t)
-        if not is_clamping:
-            # Enforce minimum entry opening before entering the grasp window in BOTH modes!
-            ref_delta = min(float(ref_delta), float(mission.open_delta))
-            if ref_delta >= float(mission.open_delta) - 1e-6:
-                ref_rate = min(float(ref_rate), 0.0)
-
+        from .joint_optimizer import joint_winch_velocity, winch_reference
+        ref_delta, ref_rate = winch_reference(mission, query_t, clamping=is_clamping, loaded=loaded)
         current_delta = float(ref_delta if measured_delta_m is None else measured_delta_m)
-        from .joint_optimizer import joint_winch_velocity
         vel_cmd = joint_winch_velocity(
             mission, query_t, current_delta, self.kinematics.v_max,
             clamping=is_clamping, loaded=loaded,
         )
         if self.config.command_mode == 'position':
             vel_cmd = float(np.clip(ref_rate, -self.kinematics.v_max, self.kinematics.v_max))
-            if loaded:
+            if is_clamping:
                 vel_cmd = max(vel_cmd, 0.0)
 
         delta_target = float(np.clip(ref_delta, 0.0, self.kinematics.delta_max))

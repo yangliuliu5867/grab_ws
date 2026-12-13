@@ -785,18 +785,27 @@ def joint_grasp_window(plan, position, velocity, body_rotation, delta, kinematic
             and -.025 <= local_velocity[0] <= max(1.4, contact_speed+.15) and abs(local_velocity[1]) < .20)
 
 
-def joint_winch_velocity(plan, elapsed, actual_delta, max_speed, *, clamping, loaded):
-    """Combine spool feedforward with position tracking and the opening guard."""
-    delta, speed = plan.sample_winch(elapsed + .01)
+def winch_reference(plan, elapsed, *, clamping, loaded):
+    """Sample the spool path with the pregrasp and unconfirmed-close limits."""
+    if clamping and not loaded and elapsed >= plan.firm_time:
+        # Hold the firm spool displacement until contact is confirmed.
+        return plan.sample_winch(plan.firm_time)[0], 0.
+    delta, speed = plan.sample_winch(elapsed)
     if not clamping:
         delta = min(delta, plan.open_delta)
         speed = min(speed, 0.) if delta >= plan.open_delta else speed
+    return delta, speed
+
+
+def joint_winch_velocity(plan, elapsed, actual_delta, max_speed, *, clamping, loaded):
+    """Combine spool feedforward with position tracking and the opening guard."""
+    delta, speed = winch_reference(plan, elapsed + .01, clamping=clamping, loaded=loaded)
     command = speed + 8.*(delta - actual_delta)
     if not clamping:
         # Slow positive travel near the entry limit. If already past it,
         # let the tracking term bring the jaws back without a reverse spike.
         remaining_travel = max(0., plan.open_delta - actual_delta)
         command = min(command, remaining_travel/.10)
-    if loaded:
+    if clamping or loaded:
         command = max(command, 0.)
     return float(np.clip(command, -max_speed, max_speed))

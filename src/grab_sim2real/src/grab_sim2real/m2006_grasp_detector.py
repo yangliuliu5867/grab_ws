@@ -6,9 +6,8 @@ Designed for dynamic aerial grasping with relative approach speed:
    and low-speed stall gating (`|delta_dot| <= stall_speed_thresh_m_s`).
 2. Separates true object grasp from empty-jaw end-stop stall via a calibrated
    valid stroke window `[contact_delta_min_m, empty_close_delta_m - empty_margin_m]`.
-3. Switches from peak closing current limit (`max_close_current_raw`) to a safe
-   continuous holding current limit (`hold_current_raw`) upon confirmation, while
-   tracking a cooling I^2*t thermal model (since M2006 lacks an internal NTC sensor).
+3. Tracks a cooling I^2*t thermal model (since M2006 lacks an internal NTC sensor)
+   and reports the current limit for each detection state.
 4. Monitors mid-air payload slip / drop (`CONFIRMED -> LOAD_LOST`) via stroke
    bottoming-out or sustained torque/current collapse.
 """
@@ -306,10 +305,11 @@ class M2006GraspDetector:
 
         if self.state in (self.STATE_IDLE, self.STATE_SEEK, self.STATE_CANDIDATE):
             if not in_blanking and stalled and at_empty_endstop and (
-                self.filtered_current_amp >= self.cfg.min_absolute_current_amp
+                float(delta_m) >= self.cfg.empty_close_delta_m
+                or self.filtered_current_amp >= self.cfg.min_absolute_current_amp
                 or self.residual_current_amp >= self.cfg.contact_current_thresh_amp
             ):
-                # Jaws closed all the way to the empty mechanical/elastic limit without hitting an object!
+                # At the calibrated travel limit the drive can already be cut, so current is optional there.
                 self.state = self.STATE_EMPTY_LIMIT
                 self._candidate_since_s = None
             elif (

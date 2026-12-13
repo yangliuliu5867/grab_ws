@@ -6,7 +6,7 @@ import os
 import py_compile
 import threading
 import xml.etree.ElementTree as ET
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -371,31 +371,102 @@ def mocap_homing_actuator():
     return node, clock, currents, states
 
 
-@pytest.mark.parametrize(('phase', 'limit_key'), [
-    ('OPEN', 'open_current_raw'),
-    ('CLOSE', 'max_close_current_raw'),
-    ('HOLD', 'hold_current_raw'),
-])
-def test_nokov_actuator_uses_phase_current_limit(mocap_homing_actuator, phase, limit_key):
-    node, clock, currents, _ = mocap_homing_actuator
+@pytest.fixture
+def nokov_actuator(mocap_homing_actuator):
+    node, clock, _, _ = mocap_homing_actuator
     profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())['actuator']
-    limits = profile['current_grasp']
-    node.detector = M2006GraspDetector(CurrentGraspConfig(**limits))
+    node.detector = M2006GraspDetector(CurrentGraspConfig(
+        **profile['current_grasp'], empty_close_delta_m=profile['empty_close_delta_m'],
+    ))
+    node.mapper = SpoolMapper(SpoolMappingConfig(**{
+        field.name: profile[field.name] for field in fields(SpoolMappingConfig) if field.name in profile
+    }))
     node.pos_pid.kp = profile['pos_kp']
+    node.pos_pid.kd = profile['pos_kd']
     node.speed_pid.kp = profile['speed_kp']
     node.speed_pid.ki = profile['speed_ki']
     node.command_mode = profile['command_mode']
     node.max_open_rpm = profile['max_open_rpm']
     node.max_output_rpm = profile['max_output_rpm']
     node.mapper.unwrapper.set_zero_here(0)
-    node.net_counts = node.mapper.delta_to_net_counts(.04)
     node.last_feedback_mono = node.last_cmd_mono = clock.now
+    return mocap_homing_actuator
+
+
+@pytest.mark.parametrize(('phase', 'limit_key'), [
+    ('OPEN', 'open_current_raw'),
+    ('CLOSE', 'max_close_current_raw'),
+    ('HOLD', 'hold_current_raw'),
+])
+def test_nokov_actuator_uses_phase_current_limit(nokov_actuator, phase, limit_key):
+    node, _, currents, _ = nokov_actuator
+    node.net_counts = node.mapper.delta_to_net_counts(.04)
     node.cmd_phase = phase
     node.cmd_delta_m = .10
     node.cmd_delta_dot_m_s = .6
     node.motor_speed_rpm = -100 * node.mapper.cfg.gear_ratio
     node._control_tick(None)
-    assert currents[-1] == limits[limit_key]
+    assert currents[-1] == getattr(node.detector.cfg, limit_key)
+
+
+@pytest.mark.parametrize('direction', [1, -1])
+def test_nokov_close_maintains_current_through_overshoot_and_debounce(nokov_actuator, direction):
+    node, clock, currents, states = nokov_actuator
+    node.mapper = SpoolMapper(replace(node.mapper.cfg, direction=direction))
+    node.mapper.unwrapper.set_zero_here(0)
+    node.detector = M2006GraspDetector(node.detector.cfg, direction=direction)
+    node.cmd_phase = 'CLOSE'
+    node.cmd_delta_m = .1012
+    node.cmd_delta_dot_m_s = -.013
+    node.net_counts = node.mapper.delta_to_net_counts(.1052)
+    node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(.30) * node.mapper.cfg.gear_ratio
+    for _ in range(10):
+        node._control_tick(None)
+        assert direction * currents[-1] >= 0
+        clock.now += .01
+
+    # The object stalls the winch just as an older planner's target recedes.
+    node.cmd_delta_m = .0971
+    node.net_counts = node.mapper.delta_to_net_counts(.0975)
+    node.motor_speed_rpm = 0
+    candidate_at = None
+    for _ in range(16):
+        node.current_raw = currents[-1]
+        node._control_tick(None)
+        assert direction * currents[-1] >= node.detector.cfg.hold_current_raw
+        if node.detector.state == M2006GraspDetector.STATE_CANDIDATE:
+            candidate_at = clock.now if candidate_at is None else candidate_at
+            assert states[-1][3] == 0.
+        if states[-1][3]:
+            assert candidate_at is not None
+            assert clock.now - candidate_at >= node.detector.cfg.confirm_hold_s
+            break
+        clock.now += .01
+    assert states[-1][3] == 1.
+    node.cmd_phase = 'HOLD'
+    clock.now += .01
+    node.current_raw = currents[-1]
+    node._control_tick(None)
+    assert direction * currents[-1] == node.detector.cfg.hold_current_raw
+
+
+def test_nokov_close_seeks_to_empty_stroke_and_cuts_current(nokov_actuator):
+    node, clock, currents, states = nokov_actuator
+    node.cmd_phase = 'CLOSE'
+    node.cmd_delta_m = .1012
+    node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(.20) * node.mapper.cfg.gear_ratio
+    for delta in (.102, .120, .140, .164):
+        node.net_counts = node.mapper.delta_to_net_counts(delta)
+        node._control_tick(None)
+        assert currents[-1] > 0
+        assert states[-1][3:5] == [0., 0.]
+        clock.now += .03
+
+    node.net_counts = node.mapper.delta_to_net_counts(node.detector.cfg.empty_close_delta_m) + 1
+    node.motor_speed_rpm = node.current_raw = 0
+    node._control_tick(None)
+    assert currents[-1] == 0
+    assert states[-1][3:5] == [0., 1.]
 
 
 def test_in_air_auto_home_waits_for_feedback_and_allows_manual_retry(mocap_homing_actuator):
@@ -771,7 +842,7 @@ def test_live_hover_waits_out_vehicle_velocity_jitter(live_hover_planner):
     assert len(hover.queued) == 1
 
 
-def test_nokov_real_box_profile_plans_at_loaded_envelope_floor():
+def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
     profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
     planner = PlannerConfig(**{field.name: profile[field.name] for field in fields(PlannerConfig)
                                if field.name in profile})
@@ -810,11 +881,92 @@ def test_nokov_real_box_profile_plans_at_loaded_envelope_floor():
     assert departure[0] - firm[0] == pytest.approx(planner.loaded_departure_forward_m)
     np.testing.assert_allclose(mission.sample(mission.end_time)[0], goal, atol=1.e-8)
 
+    # The flight bag entered the window 420 ms late, after nominal firm time.
+    axis = np.array([math.cos(yaw), math.sin(yaw), 0.])
+    side = np.array([-axis[1], axis[0], 0.])
+    quat = [0., 0., math.sin(yaw / 2.), math.cos(yaw / 2.)]
+    tip = runtime.actuator.kinematics.tip_center_body(mission.open_delta)
+    body_at_target = target - tip[0] * axis - tip[1] * side - [0., 0., tip[2]]
+    late_time = mission.grasp_time + .42
+    assert late_time > mission.firm_time
+
+    def step(elapsed, position, speed=.60, **kwargs):
+        return runtime.step_closed_loop(
+            elapsed_s=elapsed, pos_world=position, vel_world=axis * speed, quat_xyzw=quat,
+            measured_delta_m=mission.open_delta, **kwargs,
+        )
+
+    approach, horizon_approach, act = step(late_time - .02, body_at_target - .184 * axis)
+    assert approach['phase'] == 'approach'
+    assert act.phase_cmd == 'OPEN'
+    assert approach['velocity'] @ axis == pytest.approx(planner.grasp_speed_m_s, abs=.08)
+
+    entry_position = body_at_target - .020 * axis - .008 * side
+    entry, horizon, act = step(late_time, entry_position)
+    assert entry['phase'] == 'closing'
+    assert act.phase_cmd == 'CLOSE'
+    assert act.delta_target_m == pytest.approx(mission.sample_winch(mission.firm_time)[0])
+    np.testing.assert_allclose(horizon_approach, horizon)
+    assert entry['velocity'] @ axis == pytest.approx(planner.grasp_speed_m_s, abs=.08)
+    for i, row in enumerate(horizon):
+        p, v, a, yaw_ref, yaw_rate = mission.execution_sample(
+            mission.grasp_time + i * HORIZON_DT, lift_allowed=False,
+        )
+        np.testing.assert_allclose(row, np.r_[p, v, a, yaw_ref, yaw_rate])
+
+    # Retain forward reference through a 60 ms confirmation hold and stop at firm if still unconfirmed.
+    closing, _, _ = step(late_time + .06, entry_position + .036 * axis)
+    assert closing['phase'] == 'closing'
+    assert closing['velocity'] @ axis == pytest.approx(planner.grasp_speed_m_s, abs=.14)
+    waiting, _, _ = step(late_time + mission.firm_time - mission.grasp_time + .01, entry_position)
+    assert waiting['phase'] == 'contact_confirm'
+    np.testing.assert_array_equal(waiting['velocity'], np.zeros(3))
+
+    timeout, horizon, act = step(mission.firm_time + planner.closure_timeout_s + .01, entry_position)
+    assert timeout['fail_reason'] == 'grasp_confirmation_timeout'
+    assert act.phase_cmd == 'STOP'
+    np.testing.assert_allclose(horizon[:, :3], np.broadcast_to(entry_position, (HORIZON_POINTS, 3)))
+    np.testing.assert_array_equal(horizon[:, 3:9], np.zeros((HORIZON_POINTS, 6)))
+
+    runtime.reset_execution_state()
+    runtime.exec_phase = 'approach'
+    missed, _, act = step(mission.grasp_time + planner.miss_window_timeout_s + .01, entry_position)
+    assert missed['fail_reason'] == 'missed_grasp_window'
+    assert act.phase_cmd == 'STOP'
+
+    runtime.reset_execution_state()
+    runtime.exec_phase = 'approach'
+    step(late_time, entry_position)
+    contact_position = entry_position + .036 * axis
+    lifted, horizon, act = step(late_time + .06, contact_position, grasp_confirmed=True)
+    assert lifted['phase'] == 'lift'
+    assert lifted['loaded'] and act.phase_cmd == 'HOLD'
+    np.testing.assert_allclose(horizon[0, :3], contact_position)
+    np.testing.assert_allclose(horizon[0, 3:6], .60 * axis)
+
+
+@pytest.mark.parametrize('mode', ['velocity', 'position'])
+def test_unconfirmed_close_holds_firm_target_for_both_command_modes(mode):
+    actuator = ActuatorInterface(ActuatorConfig(command_mode=mode))
+    mission = SimpleNamespace(
+        open_delta=.05,
+        firm_time=2.95,
+        sample_winch=lambda t: (.1012, .1) if t <= 2.95 else (.0971, -.03),
+    )
+    for elapsed in (3.15, 3.42, 3.57):
+        for actual_delta in (.0975, .1052):
+            close = actuator.compute_command(mission, elapsed, actual_delta, clamping=True)
+            assert close.phase_cmd == 'CLOSE'
+            assert close.delta_target_m == pytest.approx(.1012)
+            assert close.delta_dot_m_s >= 0.
+            if actual_delta > close.delta_target_m:
+                assert close.delta_dot_m_s == 0.
+
 
 def test_velocity_pregrasp_brakes_before_limit_and_corrects_overshoot():
     actuator = ActuatorInterface()
     mission = SimpleNamespace(
-        open_delta=.05, sample_winch=lambda t: (.045, .23) if t < .02 else (.06, .23),
+        open_delta=.05, firm_time=.20, sample_winch=lambda t: (.045, .23) if t < .02 else (.06, .23),
     )
 
     braking = actuator.compute_command(mission, 0., .04, clamping=False)
@@ -933,7 +1085,7 @@ def test_closed_loop_grasp_state_machine_confirmation_miss_and_drop():
         actuator_empty_limit=True,
     )
     assert cmd_empty['phase'] == 'failed'
-    assert 'empty_stroke_limit' in cmd_empty['fail_reason']
+    assert cmd_empty['fail_reason'] == 'empty_stroke_limit_missed_object'
     assert act_empty.phase_cmd == 'STOP'
 
 
