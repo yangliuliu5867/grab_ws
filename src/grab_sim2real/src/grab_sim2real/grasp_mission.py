@@ -144,7 +144,7 @@ def plan_grasp_delivery(start, velocity, center, yaw, delivery_goal, *,
         # Leave forward velocity at firm contact so a C2 loaded continuation
         # can brake the incoming acceleration without first reversing.
         momentum = np.clip((payload_mass-.18)/.10, 0., 1.)
-        carry_speed = .65*pickup_options.get('grasp_speed', .03)*momentum
+        carry_speed = max(lift_through_speed, .65*pickup_options.get('grasp_speed', .03)*momentum)
         pickup_options.setdefault('firm_min_forward_speed', min(.8, max(.05, carry_speed)))
         if carry_speed > .25:
             # Keep the pickup endpoint beyond the captured load's forward motion.

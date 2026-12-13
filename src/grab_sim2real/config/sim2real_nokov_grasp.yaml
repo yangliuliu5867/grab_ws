@@ -16,7 +16,7 @@ estimator:
 grasp_speed_m_s: 0.60
 approach_speed_limit_m_s: 1.20
 transfer_speed_limit_m_s: 0.80
-lift_through_speed_m_s: 0.25
+lift_through_speed_m_s: 0.55
 loaded_departure_forward_m: 0.35
 yaw_rate_limit_rad_s: 1.20
 require_grasp_confirmation: true

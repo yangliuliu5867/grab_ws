@@ -989,6 +989,29 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
     np.testing.assert_allclose(horizon[0, 3:6], .60 * axis)
 
 
+def test_nokov_plan_keeps_forward_speed_at_lift_handoff_from_bag_start():
+    profile = yaml.safe_load((PKG_ROOT / 'config' / 'sim2real_nokov_grasp.yaml').read_text())
+    planner = PlannerConfig(**{field.name: profile[field.name] for field in fields(PlannerConfig)
+                               if field.name in profile})
+    actuator = ActuatorConfig(**{field.name: profile['actuator'][field.name] for field in fields(ActuatorConfig)
+                                 if field.name in profile['actuator']})
+    runtime = PlannerRuntime(planner, actuator)
+    # Nokov odometry and box pose at mission activation in the 191428 bag.
+    yaw = .028183
+    axis = np.array([math.cos(yaw), math.sin(yaw), 0.])
+    mission = runtime.plan(
+        [.20006, .04747, 1.36789], [.01069, -.00550, -.00664],
+        [1.65830, .11972, 1.04269], yaw, [.65830, .11972, 1.425],
+        initial_yaw=.014553, enforce_calibration=True,
+    )
+    assert mission.loaded_mode == 'joint'
+    assert .55 <= planner.lift_through_speed_m_s <= planner.grasp_speed_m_s
+    assert mission.sample(mission.firm_time)[1] @ axis >= planner.lift_through_speed_m_s - 1e-5
+    forward_speeds = [mission.sample(t)[1] @ axis
+                      for t in np.linspace(mission.grasp_time, mission.firm_time + .20, 25)]
+    assert min(forward_speeds) >= .50
+
+
 @pytest.mark.parametrize('mode', ['velocity', 'position'])
 def test_unconfirmed_close_holds_firm_target_for_both_command_modes(mode):
     actuator = ActuatorInterface(ActuatorConfig(command_mode=mode))
