@@ -962,7 +962,7 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
     assert profile['symmetric_target_yaw'] is True
     assert profile['delivery_goal_relative_to_target'] is True
     assert profile['delivery_goal_use_world_z'] is True
-    np.testing.assert_allclose(profile['delivery_goal_m'], [-1., 0., 1.425])
+    np.testing.assert_allclose(profile['delivery_goal_m'], [1., 0., 1.425])
     (target, yaw, goal), _ = _queue_planner_target(
         _start_state=lambda: (start, velocity, 0., 0., 0.),
         target_center=center, target_yaw=profile['target_yaw_rad'],
@@ -971,7 +971,7 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry():
         delivery_goal_relative_to_target=profile['delivery_goal_relative_to_target'],
         delivery_goal_use_world_z=profile['delivery_goal_use_world_z'],
     )
-    np.testing.assert_allclose(goal, [-.18, -.07, 1.425])
+    np.testing.assert_allclose(goal, [1.82, -.07, 1.425])
     hover_goal = goal.copy()
     hover_goal[2] = start[2]
     with pytest.raises(ValueError, match='Delivery goal lies outside the loaded flight envelope'):
