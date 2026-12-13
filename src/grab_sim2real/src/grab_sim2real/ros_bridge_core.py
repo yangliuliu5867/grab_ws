@@ -49,8 +49,8 @@ def quaternion_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.
 
 
 def _extra_grasp_entry_distance_m(lead_speed_m_s: float) -> float:
-    # Allow 200 ms of additional travel above the nominal low-speed window.
-    return min(0.125, 0.20 * max(0.0, lead_speed_m_s - 0.55))
+    # Allow 130 ms of additional travel above the nominal low-speed window.
+    return min(0.080, 0.13 * max(0.0, lead_speed_m_s - 0.55))
 
 
 def check_dynamic_grasp_window(

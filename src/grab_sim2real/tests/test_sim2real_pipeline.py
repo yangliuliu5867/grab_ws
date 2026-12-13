@@ -550,19 +550,20 @@ def test_nokov_fast_close_keeps_full_rate_until_soft_seek(nokov_actuator, nokov_
     node, clock, currents, states = nokov_actuator
     _, _, actuator = nokov_real_box_profile
     node.fast_close_delta_m = actuator.fast_close_delta_m
-    assert node.fast_close_delta_m == .138
+    assert node.fast_close_delta_m == .120
     node.cmd_phase = 'CLOSE'
     node.cmd_delta_m, node.cmd_delta_dot_m_s = .096, .06
     node.motor_speed_rpm = node.mapper.delta_dot_to_output_rpm(.30) * node.mapper.cfg.gear_ratio
-    for delta in (.048, .096, .120, .135):
+    for delta in (.048, .096, .115, .117):
         node.net_counts = node.mapper.delta_to_net_counts(delta)
         node._control_tick(None)
         assert currents[-1] == node.detector.cfg.max_close_current_raw
         clock.now += .01
 
-    node.net_counts = node.mapper.delta_to_net_counts(.138)
-    node._control_tick(None)
-    assert currents[-1] == 0
+    for delta in (.119, .120):
+        node.net_counts = node.mapper.delta_to_net_counts(delta)
+        node._control_tick(None)
+        assert currents[-1] == 0
     node.motor_speed_rpm = 0
     node._control_tick(None)
     assert currents[-1] == node.detector.cfg.hold_current_raw
@@ -1020,6 +1021,8 @@ def test_nokov_real_box_solves_high_speed_grasp_and_delivery(nokov_real_box_prof
     assert planner.transfer_acceleration_limit_m_s2 == 1.60
     assert .68 <= planner.lift_through_speed_m_s <= .74
     assert actuator.preclosure_lead_s == .135
+    assert actuator.fast_close_delta_m == .120
+    assert planner.mocap_min_clamp_delta_m == .130
 
     runtime = PlannerRuntime(planner, actuator)
     start, center, goal = [0., 0., 1.40], [1.65, .12, 1.045], [3.15, .12, 1.425]
@@ -1072,10 +1075,10 @@ def test_nokov_003218_grasp_plan_accepts_full_axial_speed_margin(nokov_real_box_
 @pytest.mark.parametrize(('contact_speed', 'axial_speed', 'entry'), [
     (.40, .40, -.095),
     (.55, .55, -.095),
-    (1.00, 1.00, -.185),
-    (1.00, 1.15, -.215),
-    (1.15, 1.04, -.215),
-    (1.15, 1.40, -.220),
+    (1.00, 1.00, -.1535),
+    (1.00, 1.15, -.173),
+    (1.15, 1.04, -.173),
+    (1.15, 1.40, -.175),
 ])
 def test_dynamic_grasp_window_expands_entrance_with_speed(contact_speed, axial_speed, entry):
     mission = SimpleNamespace(yaw=0., contact_center=np.zeros(3))
@@ -1368,16 +1371,17 @@ def nokov_high_speed_mission(nokov_real_box_profile, request):
     return runtime, mission, axis, step
 
 
-def test_nokov_013103_speed_starts_full_close_at_early_window(nokov_high_speed_mission):
+def test_nokov_high_speed_uses_shorter_entry_and_fast_close_stroke(nokov_high_speed_mission):
     runtime, mission, axis, step = nokov_high_speed_mission
     delta = mission.open_delta
     tip = flat_rotation(np.zeros(3), mission.yaw) @ runtime.actuator.kinematics.tip_center_body(delta)
-    position = mission.contact_center - tip - .18 * axis
+    at_contact = mission.contact_center - tip
 
-    cmd, _, act = step(mission.grasp_time - .43, delta, position=position, speed=1.04)
-    assert cmd['phase'] == 'approach' and act.phase_cmd == 'OPEN'
+    for t, dx in ((-.43, -.16), (-.38, -.231), (-.37, -.18)):
+        cmd, _, act = step(mission.grasp_time + t, delta, position=at_contact + dx * axis, speed=1.04)
+        assert cmd['phase'] == 'approach' and act.phase_cmd == 'OPEN'
 
-    cmd, _, act = step(mission.grasp_time - .37, delta, position=position, speed=1.04)
+    cmd, _, act = step(mission.grasp_time - .36, delta, position=at_contact - .16 * axis, speed=1.04)
     assert cmd['phase'] == 'closing' and act.phase_cmd == 'CLOSE'
     assert act.delta_target_m == pytest.approx(runtime.actuator.config.fast_close_delta_m)
     assert act.delta_dot_m_s == pytest.approx(runtime.actuator.config.v_max_m_s)
@@ -1385,6 +1389,7 @@ def test_nokov_013103_speed_starts_full_close_at_early_window(nokov_high_speed_m
 
 def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_high_speed_mission):
     runtime, mission, axis, step = nokov_high_speed_mission
+    actuator_fast_close = runtime.actuator.config.fast_close_delta_m
     entry_delay = .05
     closing = mission.grasp_time + entry_delay
     confirming = mission.firm_time + entry_delay + .005
@@ -1397,8 +1402,8 @@ def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_h
         (closing - .01, 'approach', mission.open_delta),
         (closing, 'closing', mission.open_delta),
         (confirming - .02, 'closing', .096),
-        (confirming, 'contact_confirm', .134),
-        (clamp_reached, 'contact_confirm', .135),
+        (confirming, 'contact_confirm', .129),
+        (clamp_reached, 'contact_confirm', .130),
         (lift - .02, 'contact_confirm', .148),
         (lift, 'lift', .148),
         (lift + .02, 'lift', .148),
@@ -1423,9 +1428,13 @@ def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_h
             np.testing.assert_allclose(horizon[~after_firm], expected[~after_firm], atol=1.e-9)
             flat = horizon[after_firm][:, vertical]
             np.testing.assert_allclose(flat, np.broadcast_to([firm_z, 0., 0.], flat.shape), atol=1.e-9)
-        if phase in ('closing', 'contact_confirm') and delta <= .135:
-            assert act.delta_target_m == pytest.approx(.138)
+        if phase in ('closing', 'contact_confirm') and delta < actuator_fast_close:
+            assert act.delta_target_m == pytest.approx(actuator_fast_close)
             assert act.delta_dot_m_s == pytest.approx(.65)
+        if t == confirming:
+            assert runtime.mocap_clamp_since_s is None
+        if t == clamp_reached:
+            assert runtime.mocap_clamp_since_s == pytest.approx(t)
         if t == lift:
             np.testing.assert_allclose(horizon[0, vertical], [firm_z, 0., 0.], atol=1.e-9)
             assert horizon[-1, 2] > firm_z
