@@ -1069,6 +1069,27 @@ def test_nokov_003218_grasp_plan_accepts_full_axial_speed_margin(nokov_real_box_
         assert in_window is expected
 
 
+@pytest.mark.parametrize(('contact_speed', 'axial_speed', 'entry'), [
+    (.40, .40, -.095),
+    (.55, .55, -.095),
+    (1.00, 1.00, -.185),
+    (1.00, 1.15, -.215),
+    (1.15, 1.04, -.215),
+    (1.15, 1.40, -.220),
+])
+def test_dynamic_grasp_window_expands_entrance_with_speed(contact_speed, axial_speed, entry):
+    mission = SimpleNamespace(yaw=0., contact_center=np.zeros(3))
+    kin = ActuatorInterface().kinematics
+    at_contact = -kin.tip_center_body(0.)
+    for dx, expected in ((entry - .001, False), (entry + .001, True),
+                         (-.12, axial_speed > .55), (.046, False)):
+        accepted, _, _ = check_dynamic_grasp_window(
+            mission, at_contact + [dx, 0., 0.], [axial_speed, 0., 0.], np.eye(3), 0., kin,
+            contact_speed_m_s=contact_speed,
+        )
+        assert accepted is expected
+
+
 def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(nokov_real_box_profile):
     profile, planner, actuator = nokov_real_box_profile
     assert planner.grasp_confirm_mode == 'mocap_carry'
@@ -1120,7 +1141,7 @@ def test_nokov_real_box_profile_preserves_contact_speed_for_late_window_entry(no
             measured_delta_m=mission.open_delta, **kwargs,
         )
 
-    approach, horizon_approach, act = step(late_time - .02, body_at_target - .184 * axis)
+    approach, horizon_approach, act = step(late_time - .02, body_at_target - .23 * axis)
     assert approach['phase'] == 'approach'
     assert act.phase_cmd == 'OPEN'
     assert approach['velocity'] @ axis == pytest.approx(planner.grasp_speed_m_s, abs=.08)
@@ -1338,13 +1359,28 @@ def nokov_high_speed_mission(nokov_real_box_profile, request):
     def step(t, delta, *, outside_window=False, position=None, speed=.95):
         if position is None:
             tip = rotation @ runtime.actuator.kinematics.tip_center_body(delta)
-            position = mission.contact_center - tip - (.20 if outside_window else .02) * axis
+            position = mission.contact_center - tip - (.23 if outside_window else .02) * axis
         return runtime.step_closed_loop(
             elapsed_s=t, pos_world=position, vel_world=speed * axis, quat_xyzw=quat,
             measured_delta_m=delta, box_pos_world=box,
         )
 
     return runtime, mission, axis, step
+
+
+def test_nokov_013103_speed_starts_full_close_at_early_window(nokov_high_speed_mission):
+    runtime, mission, axis, step = nokov_high_speed_mission
+    delta = mission.open_delta
+    tip = flat_rotation(np.zeros(3), mission.yaw) @ runtime.actuator.kinematics.tip_center_body(delta)
+    position = mission.contact_center - tip - .18 * axis
+
+    cmd, _, act = step(mission.grasp_time - .43, delta, position=position, speed=1.04)
+    assert cmd['phase'] == 'approach' and act.phase_cmd == 'OPEN'
+
+    cmd, _, act = step(mission.grasp_time - .37, delta, position=position, speed=1.04)
+    assert cmd['phase'] == 'closing' and act.phase_cmd == 'CLOSE'
+    assert act.delta_target_m == pytest.approx(runtime.actuator.config.fast_close_delta_m)
+    assert act.delta_dot_m_s == pytest.approx(runtime.actuator.config.v_max_m_s)
 
 
 def test_nokov_mocap_carry_keeps_continuous_horizon_through_confirmation(nokov_high_speed_mission):

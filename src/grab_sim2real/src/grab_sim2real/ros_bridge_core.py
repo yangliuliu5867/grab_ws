@@ -48,6 +48,11 @@ def quaternion_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.
     ], dtype=float)
 
 
+def _extra_grasp_entry_distance_m(lead_speed_m_s: float) -> float:
+    # Allow 200 ms of additional travel above the nominal low-speed window.
+    return min(0.125, 0.20 * max(0.0, lead_speed_m_s - 0.55))
+
+
 def check_dynamic_grasp_window(
     mission: GraspMission,
     pos_world,
@@ -78,9 +83,11 @@ def check_dynamic_grasp_window(
     local_pos = target_rot.T @ (pos_w + r_tip_w - mission.contact_center)
     local_rel_vel = target_rot.T @ (v_tip_w - t_vel_w)
 
+    lead_speed = max(float(contact_speed_m_s), float(local_rel_vel[0]))
+    min_axial_pos = -0.095 - _extra_grasp_entry_distance_m(lead_speed)
     max_axial_speed = max(0.35, min(1.60, float(contact_speed_m_s) + 0.30))
     in_window = (
-        -0.095 <= local_pos[0] <= 0.045
+        min_axial_pos <= local_pos[0] <= 0.045
         and abs(local_pos[1]) < 0.055
         and abs(local_pos[2]) < 0.048
         and -0.03 <= local_rel_vel[0] <= max_axial_speed
@@ -519,8 +526,12 @@ class PlannerRuntime:
                 self.cfg.grip_friction,
                 self.cfg.grip_stiffness,
             )
-            closure_lead_s = float(capture.lead(max(0.0, float(local_rel_vel[0])), self.cfg.grasp_speed_m_s))
-            time_gate = t >= (self.mission.grasp_time - 0.22 - closure_lead_s)
+            axial_speed = float(local_rel_vel[0])
+            closure_lead_s = float(capture.lead(max(0.0, axial_speed), self.cfg.grasp_speed_m_s))
+            lead_speed = max(self.cfg.grasp_speed_m_s, axial_speed)
+            # Keep the time gate aligned with the expanded spatial window at high speed.
+            extra_entry_s = min(0.08, _extra_grasp_entry_distance_m(lead_speed) / max(lead_speed, 0.55))
+            time_gate = t >= (self.mission.grasp_time - 0.22 - extra_entry_s - closure_lead_s)
 
             if self.exec_phase == 'approach':
                 if t > self.mission.grasp_time + self.cfg.miss_window_timeout_s:
